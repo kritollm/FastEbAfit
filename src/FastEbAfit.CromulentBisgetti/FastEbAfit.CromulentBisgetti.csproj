@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>FastEbAfit.CromulentBisgetti</PackageId>
+    <Description>Unofficial drop-in compatibility adapter allowing FastEbAfit to be used as an IPackingAlgorithm with CromulentBisgetti.ContainerPacking. Not affiliated with or endorsed by CromulentBisgetti or David Chapman.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CromulentBisgetti.ContainerPacking" Version="1.0.0" />
+    <ProjectReference Include="..\FastEbAfit\FastEbAfit.csproj" />
+  </ItemGroup>
+
+</Project>
