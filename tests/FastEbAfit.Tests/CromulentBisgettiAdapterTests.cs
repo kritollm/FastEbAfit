@@ -65,4 +65,18 @@ public sealed class CromulentBisgettiAdapterTests
         Assert.Equal(refRes.PackedItems.Count, fastRes.PackedItems.Count);
         GeometryTestAssertions.AssertCromulentResultValid(containers[0], items, fastRes);
     }
+
+    [Fact]
+    public void Adapter_NullArguments_ThrowArgumentNullException()
+    {
+        var container = new Container(1, 50m, 40m, 30m);
+        var items = new List<Item> { new(1, 10m, 10m, 10m, 1) };
+
+        Assert.Throws<System.ArgumentNullException>(() => FastEbAfitAdapter.Run(null!, items));
+        Assert.Throws<System.ArgumentNullException>(() => FastEbAfitAdapter.Run(container, null!));
+
+        IPackingAlgorithm algorithm = new FastEbAfitAlgorithm();
+        Assert.Throws<System.ArgumentNullException>(() => algorithm.Run(null!, items));
+        Assert.Throws<System.ArgumentNullException>(() => algorithm.Run(container, null!));
+    }
 }

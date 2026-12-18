@@ -181,4 +181,42 @@ public sealed class FastEbAfitPackerTests
         Assert.Equal(1, counts[0]);
         Assert.Equal(0, counts[1]);
     }
+
+    [Fact]
+    public void NullItemsList_ThrowsArgumentNullException()
+    {
+        var container = new PackingContainerSpec(1, 50m, 40m, 30m);
+        Assert.Throws<ArgumentNullException>(() => FastEbAfitPacker.Pack(in container, (IReadOnlyList<PackingItemSpec>)null!));
+    }
+
+    [Fact]
+    public void ExtremeDimensions_LargeAndMicroscopic_PackCorrectlyWithoutOverflow()
+    {
+        // Large scale (1,000,000m)
+        var megaContainer = new PackingContainerSpec(1, 1_000_000m, 1_000_000m, 1_000_000m);
+        var megaItems = new[] { new PackingItemSpec(1, 500_000m, 500_000m, 500_000m, 8) };
+        var megaResult = FastEbAfitPacker.Pack(in megaContainer, megaItems);
+        Assert.True(megaResult.Summary.IsCompletePack);
+        Assert.Equal(8, megaResult.PackedItems.Count);
+        Assert.Equal(100m, megaResult.Summary.PercentContainerVolumePacked);
+        GeometryTestAssertions.AssertGeometricallyValid(in megaContainer, megaItems, megaResult.PackedItems);
+
+        // Microscopic scale (0.001m)
+        var microContainer = new PackingContainerSpec(2, 0.003m, 0.002m, 0.001m);
+        var microItems = new[] { new PackingItemSpec(2, 0.001m, 0.001m, 0.001m, 6) };
+        var microResult = FastEbAfitPacker.Pack(in microContainer, microItems);
+        Assert.True(microResult.Summary.IsCompletePack);
+        Assert.Equal(6, microResult.PackedItems.Count);
+        Assert.Equal(100m, microResult.Summary.PercentContainerVolumePacked);
+        GeometryTestAssertions.AssertGeometricallyValid(in microContainer, microItems, microResult.PackedItems);
+
+        // Wide dynamic range (1,000,000m container with 0.001m items -> exercises Int128 homogeneous clamp)
+        var wideItems = new[] { new PackingItemSpec(3, 0.001m, 0.001m, 0.001m, 100) };
+        var wideCountOnly = FastEbAfitPacker.PackCountOnly(in megaContainer, wideItems);
+        var wideResult = FastEbAfitPacker.Pack(in megaContainer, wideItems);
+        Assert.True(wideResult.Summary.IsCompletePack);
+        Assert.Equal(100, wideResult.PackedItems.Count);
+        Assert.Equal(100, wideCountOnly.PackedCount);
+        GeometryTestAssertions.AssertGeometricallyValid(in megaContainer, wideItems, wideResult.PackedItems);
+    }
 }

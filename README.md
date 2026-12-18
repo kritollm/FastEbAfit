@@ -1,5 +1,9 @@
 # FastEbAfit
 
+[![CI and NuGet Publish](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml/badge.svg)](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml)
+[![NuGet](https://img.shields.io/nuget/v/FastEbAfit.svg)](https://www.nuget.org/packages/FastEbAfit)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, and .NET 10** (NativeAOT & trim compatible).
 
 Up to **100×–100,000× faster** than classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`, with **0 bytes** of managed heap allocation on hot paths and equal-or-better packed volume.

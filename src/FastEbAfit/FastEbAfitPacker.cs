@@ -865,12 +865,11 @@ public static class FastEbAfitPacker
 
             // Cut along X
             long minKx = nx1 > 64 ? nx1 - 63 : 1;
-            long sliceX = ny1 * nz1;
             for (long k = nx1; k >= minKx; k--)
             {
                 long remL = sL - k * p.Dx;
                 if (remL < minDim) continue;
-                int c1 = ClampProduct(k, sliceX, targetCount);
+                int c1 = ClampToTarget(k, ny1, nz1, targetCount);
                 if (BestGridForBox(remL, sH, sW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
                     int tot = Math.Min(targetCount, c1 + c2);
@@ -890,12 +889,11 @@ public static class FastEbAfitPacker
 
             // Cut along Y
             long minKy = ny1 > 64 ? ny1 - 63 : 1;
-            long sliceY = nx1 * nz1;
             for (long k = ny1; k >= minKy; k--)
             {
                 long remH = sH - k * p.Dy;
                 if (remH < minDim) continue;
-                int c1 = ClampProduct(k, sliceY, targetCount);
+                int c1 = ClampToTarget(nx1, k, nz1, targetCount);
                 if (BestGridForBox(sL, remH, sW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
                     int tot = Math.Min(targetCount, c1 + c2);
@@ -915,12 +913,11 @@ public static class FastEbAfitPacker
 
             // Cut along Z
             long minKz = nz1 > 64 ? nz1 - 63 : 1;
-            long sliceZ = nx1 * ny1;
             for (long k = nz1; k >= minKz; k--)
             {
                 long remW = sW - k * p.Dz;
                 if (remW < minDim) continue;
-                int c1 = ClampProduct(k, sliceZ, targetCount);
+                int c1 = ClampToTarget(nx1, ny1, k, targetCount);
                 if (BestGridForBox(sL, sH, remW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
                     int tot = Math.Min(targetCount, c1 + c2);
@@ -946,13 +943,6 @@ public static class FastEbAfitPacker
     private static int ClampToTarget(long a, long b, long c, int target)
     {
         Int128 p = (Int128)a * b * c;
-        return p >= target ? target : (int)p;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int ClampProduct(long a, long b, int target)
-    {
-        Int128 p = (Int128)a * b;
         return p >= target ? target : (int)p;
     }
 

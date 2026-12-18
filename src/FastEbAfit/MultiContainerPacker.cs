@@ -47,6 +47,38 @@ public static class MultiContainerPacker
 
         options ??= new MultiContainerOptions();
 
+        if (options.BulkMinimumQuantity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.BulkMinimumQuantity),
+                options.BulkMinimumQuantity,
+                "BulkMinimumQuantity must be positive.");
+        }
+
+        if (options.BulkDominanceRatio < 0m || options.BulkDominanceRatio > 1m)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.BulkDominanceRatio),
+                options.BulkDominanceRatio,
+                "BulkDominanceRatio must be within [0, 1].");
+        }
+
+        if (options.InitialCandidateLimit <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.InitialCandidateLimit),
+                options.InitialCandidateLimit,
+                "InitialCandidateLimit must be positive.");
+        }
+
+        if (options.MaxAdaptiveCandidateLimit < options.InitialCandidateLimit)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.MaxAdaptiveCandidateLimit),
+                options.MaxAdaptiveCandidateLimit,
+                $"MaxAdaptiveCandidateLimit ({options.MaxAdaptiveCandidateLimit}) must be >= InitialCandidateLimit ({options.InitialCandidateLimit}).");
+        }
+
         int totalInputUnits = 0;
         decimal totalWeight = 0m;
         decimal totalItemVolume = 0m;
@@ -290,14 +322,6 @@ public static class MultiContainerPacker
         TemplateInfo bestTemplateInfo = default;
         bool hasBest = false;
 
-        int? globalCap = null;
-        if (options.MaxWeightPerContainer is > 0m && unitWeight > 0m)
-        {
-            globalCap = (int)Math.Floor(options.MaxWeightPerContainer.Value / unitWeight);
-        }
-
-        int globalStopCount = globalCap.HasValue ? Math.Min(100, Math.Min(bulkQuantity, globalCap.Value)) : Math.Min(100, bulkQuantity);
-
         void EvaluateTemplate(in TemplateInfo ti, int effectiveCap)
         {
             int testCount = Math.Min(100, Math.Min(bulkQuantity, effectiveCap));
@@ -320,64 +344,94 @@ public static class MultiContainerPacker
             }
         }
 
-        bool ceilingReached = false;
-        if (globalStopCount > 0)
+        int templateCount = sortedTemplates.Length;
+        int[]? rentedCaps = null;
+        Span<int> effectiveCaps = templateCount <= 64
+            ? stackalloc int[templateCount]
+            : (rentedCaps = ArrayPool<int>.Shared.Rent(templateCount)).AsSpan(0, templateCount);
+
+        try
         {
-            // Pass A: check only templates whose upper bound can reach globalStopCount, smallest volume first.
-            for (int t = 0; t < sortedTemplates.Length; t++)
+            int maxEffectiveCap = 0;
+            for (int t = 0; t < templateCount; t++)
             {
                 ref readonly var ti = ref sortedTemplates[t];
                 if (unitA > ti.SortedA || unitB > ti.SortedB || unitC > ti.SortedC)
                 {
+                    effectiveCaps[t] = 0;
                     continue;
                 }
 
-                int maxByVol = unitVol > 0m ? (int)Math.Floor(ti.Volume / unitVol) : 100;
+                int maxByVol = unitVol > 0m ? SafeCap(ti.Volume, unitVol, 100) : 100;
                 int maxByWeight = (ti.EffectiveMaxWeight > 0m && unitWeight > 0m)
-                    ? (int)Math.Floor(ti.EffectiveMaxWeight / unitWeight)
+                    ? SafeCap(ti.EffectiveMaxWeight, unitWeight, int.MaxValue)
                     : int.MaxValue;
                 int effectiveCap = Math.Min(maxByVol, maxByWeight);
-                if (effectiveCap < globalStopCount)
+                effectiveCaps[t] = effectiveCap;
+                if (effectiveCap > maxEffectiveCap)
                 {
-                    continue;
+                    maxEffectiveCap = effectiveCap;
                 }
+            }
 
-                EvaluateTemplate(in ti, effectiveCap);
-                if (maxItemsPerBox >= globalStopCount)
+            if (maxEffectiveCap <= 0)
+            {
+                return null;
+            }
+
+            int globalStopCount = Math.Min(100, Math.Min(bulkQuantity, maxEffectiveCap));
+            bool ceilingReached = false;
+
+            if (globalStopCount > 0)
+            {
+                // Pass A: check only templates whose upper bound can reach globalStopCount, smallest volume first.
+                for (int t = 0; t < templateCount; t++)
                 {
-                    ceilingReached = true;
-                    break;
+                    int effectiveCap = effectiveCaps[t];
+                    if (effectiveCap < globalStopCount)
+                    {
+                        continue;
+                    }
+
+                    EvaluateTemplate(in sortedTemplates[t], effectiveCap);
+                    if (maxItemsPerBox >= globalStopCount)
+                    {
+                        ceilingReached = true;
+                        break;
+                    }
+                }
+            }
+
+            // Pass B: fallback when ceiling was unreachable.
+            if (!ceilingReached)
+            {
+                for (int t = 0; t < templateCount; t++)
+                {
+                    int effectiveCap = effectiveCaps[t];
+                    if (effectiveCap <= 0 || effectiveCap >= globalStopCount)
+                    {
+                        continue;
+                    }
+
+                    if (effectiveCap < maxItemsPerBox)
+                    {
+                        continue;
+                    }
+
+                    if (effectiveCap == maxItemsPerBox && hasBest && sortedTemplates[t].Volume >= bestTemplateInfo.Volume)
+                    {
+                        continue;
+                    }
+
+                    EvaluateTemplate(in sortedTemplates[t], effectiveCap);
                 }
             }
         }
-
-        // Pass B: fallback when ceiling was unreachable.
-        if (!ceilingReached)
+        finally
         {
-            for (int t = 0; t < sortedTemplates.Length; t++)
+            if (rentedCaps != null)
             {
-                ref readonly var ti = ref sortedTemplates[t];
-                if (unitA > ti.SortedA || unitB > ti.SortedB || unitC > ti.SortedC)
-                {
-                    continue;
-                }
-
-                int maxByVol = unitVol > 0m ? (int)Math.Floor(ti.Volume / unitVol) : 100;
-                int maxByWeight = (ti.EffectiveMaxWeight > 0m && unitWeight > 0m)
-                    ? (int)Math.Floor(ti.EffectiveMaxWeight / unitWeight)
-                    : int.MaxValue;
-                int effectiveCap = Math.Min(maxByVol, maxByWeight);
-                if (globalStopCount > 0 && effectiveCap >= globalStopCount)
-                {
-                    continue;
-                }
-
-                if (effectiveCap < maxItemsPerBox || effectiveCap <= 0)
-                {
-                    continue;
-                }
-
-                EvaluateTemplate(in ti, effectiveCap);
+                ArrayPool<int>.Shared.Return(rentedCaps);
             }
         }
 
@@ -1138,17 +1192,21 @@ public static class MultiContainerPacker
                 // Identical-tail container reuse
                 if (remaining.Count >= bestPackedCount && AreAllIdentical(remaining) && AllPlacementsMatch(bestPlacements, remaining[0]))
                 {
-                    while (remaining.Count >= bestPackedCount && containers.Count < maxContainers)
+                    decimal tailBoxWeight = bestPackedCount * remaining[0].Weight;
+                    if (winContainer.TotalWeight == tailBoxWeight)
                     {
-                        int takeStart = remaining.Count - bestPackedCount;
-                        var clonedPlacements = new PackedItemPlacement[bestPackedCount];
-                        for (int i = 0; i < bestPackedCount; i++)
+                        while (remaining.Count >= bestPackedCount && containers.Count < maxContainers)
                         {
-                            clonedPlacements[i] = bestPlacements[i] with { Id = remaining[takeStart + i].OrigId };
-                        }
+                            int takeStart = remaining.Count - bestPackedCount;
+                            var clonedPlacements = new PackedItemPlacement[bestPackedCount];
+                            for (int i = 0; i < bestPackedCount; i++)
+                            {
+                                clonedPlacements[i] = bestPlacements[i] with { Id = remaining[takeStart + i].OrigId };
+                            }
 
-                        containers.Add(winContainer with { Placements = clonedPlacements });
-                        remaining.RemoveRange(takeStart, bestPackedCount);
+                            containers.Add(winContainer with { Placements = clonedPlacements });
+                            remaining.RemoveRange(takeStart, bestPackedCount);
+                        }
                     }
                 }
             }
@@ -1257,6 +1315,22 @@ public static class MultiContainerPacker
             VolumeUtilizationPercent: 100m,
             IsOversized: true,
             Placements: new[] { placement });
+    }
+
+    private static int SafeCap(decimal numerator, decimal denominator, int maxCap)
+    {
+        if (denominator <= 0m)
+        {
+            return maxCap;
+        }
+
+        decimal quotient = decimal.Floor(numerator / denominator);
+        if (quotient <= 0m)
+        {
+            return 0;
+        }
+
+        return quotient >= maxCap ? maxCap : (int)quotient;
     }
 
     private static (decimal A, decimal B, decimal C) SortDimsAscending(decimal a, decimal b, decimal c)
