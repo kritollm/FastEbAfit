@@ -3,14 +3,16 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace FastEbAfit;
 
 /// <summary>
 /// High-performance, domain-independent multi-container 3D bin packer powered by <see cref="FastEbAfitPacker"/>.
-/// Supports weight limits (global and per-template), bulk cloning with two-pass ceiling-first search,
-/// branch-and-bound template pruning, weight-trimmed container downsizing, and identical-tail reuse.
+/// Supports weight limits (global and per-template), rotation constraints (<see cref="ItemOrientations"/>),
+/// bulk cloning with two-pass ceiling-first search, branch-and-bound template pruning,
+/// weight-trimmed container downsizing, and identical-tail reuse.
 /// </summary>
 public static class MultiContainerPacker
 {
@@ -32,7 +34,8 @@ public static class MultiContainerPacker
         decimal SortedB,
         decimal SortedC,
         decimal Volume,
-        decimal Weight);
+        decimal Weight,
+        ItemOrientations AllowedOrientations);
 
     /// <summary>
     /// Packs <paramref name="items"/> into the smallest/best-utilized set of <paramref name="templates"/>.
@@ -202,6 +205,7 @@ public static class MultiContainerPacker
             var (a, b, c) = SortDimsAscending(item.Dim1, item.Dim2, item.Dim3);
             decimal vol = item.Dim1 * item.Dim2 * item.Dim3;
             decimal weight = Math.Max(0m, item.Weight);
+            ItemOrientations allowed = OrientationMath.Normalize(item.AllowedOrientations);
 
             for (int q = 0; q < item.Quantity; q++)
             {
@@ -213,7 +217,8 @@ public static class MultiContainerPacker
                     item.Dim3,
                     a, b, c,
                     vol,
-                    weight));
+                    weight,
+                    allowed));
             }
         }
 
@@ -237,7 +242,7 @@ public static class MultiContainerPacker
             return false;
         }
 
-        var groups = new Dictionary<(int Id, decimal D1, decimal D2, decimal D3, decimal Weight), (WeightedItemSpec Sample, int Qty)>();
+        var groups = new Dictionary<(int Id, decimal D1, decimal D2, decimal D3, decimal Weight, ItemOrientations AllowedOrientations), (WeightedItemSpec Sample, int Qty)>();
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
@@ -247,14 +252,15 @@ public static class MultiContainerPacker
             }
 
             decimal w = Math.Max(0m, item.Weight);
-            var key = (item.Id, item.Dim1, item.Dim2, item.Dim3, w);
+            ItemOrientations orient = OrientationMath.Normalize(item.AllowedOrientations);
+            var key = (item.Id, item.Dim1, item.Dim2, item.Dim3, w, orient);
             if (groups.TryGetValue(key, out var existing))
             {
                 groups[key] = (existing.Sample, existing.Qty + item.Quantity);
             }
             else
             {
-                groups[key] = (item with { Weight = w }, item.Quantity);
+                groups[key] = (item with { Weight = w, AllowedOrientations = orient }, item.Quantity);
             }
         }
 
@@ -283,6 +289,7 @@ public static class MultiContainerPacker
         bulkItem = bestSample;
         bulkQuantity = bestQty;
         decimal bw = Math.Max(0m, bestSample.Weight);
+        ItemOrientations bestOrient = OrientationMath.Normalize(bestSample.AllowedOrientations);
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
@@ -295,7 +302,8 @@ public static class MultiContainerPacker
                 || item.Dim1 != bestSample.Dim1
                 || item.Dim2 != bestSample.Dim2
                 || item.Dim3 != bestSample.Dim3
-                || Math.Max(0m, item.Weight) != bw)
+                || Math.Max(0m, item.Weight) != bw
+                || OrientationMath.Normalize(item.AllowedOrientations) != bestOrient)
             {
                 otherItems.Add(item);
             }
@@ -313,6 +321,12 @@ public static class MultiContainerPacker
         decimal totalWeight,
         decimal totalItemVolume)
     {
+        ItemOrientations bulkOrient = OrientationMath.Normalize(bulkItem.AllowedOrientations);
+        if (bulkOrient == ItemOrientations.None)
+        {
+            return null;
+        }
+
         var (unitA, unitB, unitC) = SortDimsAscending(bulkItem.Dim1, bulkItem.Dim2, bulkItem.Dim3);
         decimal unitVol = bulkItem.Dim1 * bulkItem.Dim2 * bulkItem.Dim3;
         decimal unitWeight = Math.Max(0m, bulkItem.Weight);
@@ -331,7 +345,7 @@ public static class MultiContainerPacker
             }
 
             var containerSpec = new PackingContainerSpec(ti.Template.Id, ti.Template.Length, ti.Template.Width, ti.Template.Height);
-            var itemSpec = new PackingItemSpec(bulkItem.Id, bulkItem.Dim1, bulkItem.Dim2, bulkItem.Dim3, testCount);
+            var itemSpec = new PackingItemSpec(bulkItem.Id, bulkItem.Dim1, bulkItem.Dim2, bulkItem.Dim3, testCount, bulkOrient);
             var summary = FastEbAfitPacker.PackCountOnly(in containerSpec, MemoryMarshal.CreateReadOnlySpan(ref itemSpec, 1));
             int packedCount = Math.Min(summary.PackedCount, effectiveCap);
 
@@ -356,7 +370,17 @@ public static class MultiContainerPacker
             for (int t = 0; t < templateCount; t++)
             {
                 ref readonly var ti = ref sortedTemplates[t];
-                if (unitA > ti.SortedA || unitB > ti.SortedB || unitC > ti.SortedC)
+                bool fits = bulkOrient == ItemOrientations.All
+                    ? (unitA <= ti.SortedA && unitB <= ti.SortedB && unitC <= ti.SortedC)
+                    : OrientationMath.FitsContainer(
+                        bulkItem.Dim1,
+                        bulkItem.Dim2,
+                        bulkItem.Dim3,
+                        bulkOrient,
+                        ti.Template.Length,
+                        ti.Template.Width,
+                        ti.Template.Height);
+                if (!fits)
                 {
                     effectiveCaps[t] = 0;
                     continue;
@@ -450,7 +474,7 @@ public static class MultiContainerPacker
         if (boxesToEmit > 0)
         {
             var containerSpec = new PackingContainerSpec(bestTemplateInfo.Template.Id, bestTemplateInfo.Template.Length, bestTemplateInfo.Template.Width, bestTemplateInfo.Template.Height);
-            var itemSpec = new PackingItemSpec(bulkItem.Id, bulkItem.Dim1, bulkItem.Dim2, bulkItem.Dim3, bestTestCount);
+            var itemSpec = new PackingItemSpec(bulkItem.Id, bulkItem.Dim1, bulkItem.Dim2, bulkItem.Dim3, bestTestCount, bulkOrient);
             var placementsBuf = new PackedItemPlacement[bestTestCount];
             FastEbAfitPacker.Pack(in containerSpec, MemoryMarshal.CreateReadOnlySpan(ref itemSpec, 1), placementsBuf, out int written);
 
@@ -529,11 +553,16 @@ public static class MultiContainerPacker
         var containers = new List<PackedContainer>();
         var packable = new List<UnitMeta>(allUnits.Count);
         var oversize = new List<UnitMeta>();
+        List<UnitMeta>? unorientable = null;
 
         for (int i = 0; i < allUnits.Count; i++)
         {
             var u = allUnits[i];
-            if (FitsAnyTemplate(in u, sortedTemplates))
+            if (u.AllowedOrientations == ItemOrientations.None)
+            {
+                (unorientable ??= new List<UnitMeta>()).Add(u);
+            }
+            else if (FitsAnyTemplate(in u, sortedTemplates))
             {
                 packable.Add(u);
             }
@@ -572,22 +601,45 @@ public static class MultiContainerPacker
             emittedOversize++;
         }
 
-        var unpacked = new List<WeightedItemSpec>(packable.Count + (oversize.Count - emittedOversize));
+        int unorientableCount = unorientable?.Count ?? 0;
+        int limitUnpackedCount = packable.Count + (oversize.Count - emittedOversize);
+        var unpacked = new List<WeightedItemSpec>(limitUnpackedCount + unorientableCount);
         for (int i = 0; i < packable.Count; i++)
         {
             var u = packable[i];
-            unpacked.Add(new WeightedItemSpec(u.OrigId, u.Dim1, u.Dim2, u.Dim3, u.Weight, 1));
+            unpacked.Add(new WeightedItemSpec(u.OrigId, u.Dim1, u.Dim2, u.Dim3, u.Weight, 1, u.AllowedOrientations));
         }
         for (int i = emittedOversize; i < oversize.Count; i++)
         {
             var u = oversize[i];
-            unpacked.Add(new WeightedItemSpec(u.OrigId, u.Dim1, u.Dim2, u.Dim3, u.Weight, 1));
+            unpacked.Add(new WeightedItemSpec(u.OrigId, u.Dim1, u.Dim2, u.Dim3, u.Weight, 1, u.AllowedOrientations));
+        }
+        if (unorientable != null)
+        {
+            for (int i = 0; i < unorientable.Count; i++)
+            {
+                var u = unorientable[i];
+                unpacked.Add(new WeightedItemSpec(u.OrigId, u.Dim1, u.Dim2, u.Dim3, u.Weight, 1, u.AllowedOrientations));
+            }
         }
 
         bool success = unpacked.Count == 0;
-        string? error = success
-            ? null
-            : $"{unpacked.Count} item(s) could not be packed within MaxContainers ({options.MaxContainers}).";
+        string? error = null;
+        if (!success)
+        {
+            if (unorientableCount > 0 && limitUnpackedCount == 0)
+            {
+                error = $"{unorientableCount} item(s) have no allowed orientations (ItemOrientations.None) and cannot be packed.";
+            }
+            else if (unorientableCount > 0)
+            {
+                error = $"{unpacked.Count} item(s) could not be packed ({unorientableCount} with no allowed orientations, {limitUnpackedCount} exceeding MaxContainers ({options.MaxContainers})).";
+            }
+            else
+            {
+                error = $"{unpacked.Count} item(s) could not be packed within MaxContainers ({options.MaxContainers}).";
+            }
+        }
 
         return new MultiContainerPackResult(success, error, containers, unpacked, totalWeight, totalItemVolume);
     }
@@ -602,18 +654,23 @@ public static class MultiContainerPacker
         decimal totalVol = 0m;
         decimal totalWeight = 0m;
         decimal maxA = 0m, maxB = 0m, maxC = 0m;
+        bool allFree = true;
 
         int n = packable.Count;
         var specs = new PackingItemSpec[n];
         for (int i = 0; i < n; i++)
         {
             var u = packable[i];
-            specs[i] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1);
+            specs[i] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1, u.AllowedOrientations);
             totalVol += u.Volume;
             totalWeight += u.Weight;
             if (u.SortedA > maxA) maxA = u.SortedA;
             if (u.SortedB > maxB) maxB = u.SortedB;
             if (u.SortedC > maxC) maxC = u.SortedC;
+            if (u.AllowedOrientations != ItemOrientations.All)
+            {
+                allFree = false;
+            }
         }
 
         var placements = new PackedItemPlacement[n];
@@ -631,6 +688,24 @@ public static class MultiContainerPacker
             if (maxA > ti.SortedA || maxB > ti.SortedB || maxC > ti.SortedC)
             {
                 continue;
+            }
+
+            if (!allFree)
+            {
+                bool allFit = true;
+                for (int i = 0; i < n; i++)
+                {
+                    var u = packable[i];
+                    if (u.AllowedOrientations != ItemOrientations.All && !FitsTemplateDimensions(in u, in ti))
+                    {
+                        allFit = false;
+                        break;
+                    }
+                }
+                if (!allFit)
+                {
+                    continue;
+                }
             }
 
             var cSpec = new PackingContainerSpec(ti.Template.Id, ti.Template.Length, ti.Template.Width, ti.Template.Height);
@@ -695,12 +770,17 @@ public static class MultiContainerPacker
             {
                 int remCount = remaining.Count;
                 decimal maxA = 0m, maxB = 0m, maxC = 0m;
+                bool allRemainingFree = true;
                 for (int i = 0; i < remCount; i++)
                 {
                     var u = remaining[i];
                     if (u.SortedA > maxA) maxA = u.SortedA;
                     if (u.SortedB > maxB) maxB = u.SortedB;
                     if (u.SortedC > maxC) maxC = u.SortedC;
+                    if (u.AllowedOrientations != ItemOrientations.All)
+                    {
+                        allRemainingFree = false;
+                    }
                 }
 
                 int passCount = remCount > initialLimit && maxAdaptive > initialLimit ? 2 : 1;
@@ -723,7 +803,7 @@ public static class MultiContainerPacker
                     for (int i = 0; i < baseCount; i++)
                     {
                         var u = remaining[i];
-                        baseCandSpecsBuf[i] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1);
+                        baseCandSpecsBuf[i] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1, u.AllowedOrientations);
                         basePrefixVol[i + 1] = basePrefixVol[i] + u.Volume;
                         basePrefixWeight[i + 1] = basePrefixWeight[i] + u.Weight;
                         sortedHeaviestWeights[i] = u.Weight;
@@ -750,7 +830,24 @@ public static class MultiContainerPacker
                         }
 
                         int candCount;
-                        bool usedBaseSlice = maxA <= ti.SortedA && maxB <= ti.SortedB && maxC <= ti.SortedC;
+                        bool usedBaseSlice;
+                        if (allRemainingFree)
+                        {
+                            usedBaseSlice = maxA <= ti.SortedA && maxB <= ti.SortedB && maxC <= ti.SortedC;
+                        }
+                        else
+                        {
+                            usedBaseSlice = true;
+                            for (int i = 0; i < baseCount; i++)
+                            {
+                                var u = remaining[i];
+                                if (!FitsTemplateDimensions(in u, in ti))
+                                {
+                                    usedBaseSlice = false;
+                                    break;
+                                }
+                            }
+                        }
                         decimal templateVolLimit = ti.Volume * 3.0m;
 
                         if (usedBaseSlice)
@@ -768,13 +865,13 @@ public static class MultiContainerPacker
                             for (int i = 0; i < remCount && candCount < candLimit; i++)
                             {
                                 var u = remaining[i];
-                                if (u.SortedA > ti.SortedA || u.SortedB > ti.SortedB || u.SortedC > ti.SortedC)
+                                if (!FitsTemplateDimensions(in u, in ti))
                                 {
                                     continue;
                                 }
 
                                 candIndicesBuf[candCount] = i;
-                                candSpecsBuf[candCount] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1);
+                                candSpecsBuf[candCount] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1, u.AllowedOrientations);
                                 sortedLightestWeights[candCount] = u.Weight;
                                 sortedHeaviestWeights[candCount] = u.Weight;
                                 candCount++;
@@ -989,6 +1086,7 @@ public static class MultiContainerPacker
                                 decimal keptWeight = 0m;
                                 decimal keptVol = 0m;
                                 decimal trimMaxA = 0m, trimMaxB = 0m, trimMaxC = 0m;
+                                bool trimAllFree = true;
                                 int[] tempKeptPos = new int[written];
 
                                 for (int k = 0; k < written; k++)
@@ -1003,6 +1101,10 @@ public static class MultiContainerPacker
                                         if (u.SortedA > trimMaxA) trimMaxA = u.SortedA;
                                         if (u.SortedB > trimMaxB) trimMaxB = u.SortedB;
                                         if (u.SortedC > trimMaxC) trimMaxC = u.SortedC;
+                                        if (u.AllowedOrientations != ItemOrientations.All)
+                                        {
+                                            trimAllFree = false;
+                                        }
                                     }
                                 }
 
@@ -1024,7 +1126,7 @@ public static class MultiContainerPacker
                                     {
                                         int remIdx = placementsBuf[tempKeptPos[i]].Id;
                                         var u = remaining[remIdx];
-                                        trimmedSpecs[i] = new PackingItemSpec(remIdx, u.Dim1, u.Dim2, u.Dim3, 1);
+                                        trimmedSpecs[i] = new PackingItemSpec(remIdx, u.Dim1, u.Dim2, u.Dim3, 1, u.AllowedOrientations);
                                     }
 
                                     for (int s = 0; s < t; s++)
@@ -1041,6 +1143,24 @@ public static class MultiContainerPacker
                                         if (trimMaxA > smallTi.SortedA || trimMaxB > smallTi.SortedB || trimMaxC > smallTi.SortedC)
                                         {
                                             continue;
+                                        }
+
+                                        if (!trimAllFree)
+                                        {
+                                            bool allFitSmall = true;
+                                            for (int i = 0; i < keptCount; i++)
+                                            {
+                                                var u = remaining[trimmedSpecs[i].Id];
+                                                if (u.AllowedOrientations != ItemOrientations.All && !FitsTemplateDimensions(in u, in smallTi))
+                                                {
+                                                    allFitSmall = false;
+                                                    break;
+                                                }
+                                            }
+                                            if (!allFitSmall)
+                                            {
+                                                continue;
+                                            }
                                         }
 
                                         var sSpec = new PackingContainerSpec(smallTi.Template.Id, smallTi.Template.Length, smallTi.Template.Width, smallTi.Template.Height);
@@ -1130,12 +1250,12 @@ public static class MultiContainerPacker
                     for (int i = 0; i < remCount && candCount < candLimit; i++)
                     {
                         var u = remaining[i];
-                        if (u.SortedA > winTi.SortedA || u.SortedB > winTi.SortedB || u.SortedC > winTi.SortedC)
+                        if (!FitsTemplateDimensions(in u, in winTi))
                         {
                             continue;
                         }
 
-                        candSpecsBuf[candCount++] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1);
+                        candSpecsBuf[candCount++] = new PackingItemSpec(i, u.Dim1, u.Dim2, u.Dim3, 1, u.AllowedOrientations);
                         volAcc += u.Volume;
                         if (volAcc > templateVolLimit)
                         {
@@ -1250,7 +1370,11 @@ public static class MultiContainerPacker
         for (int i = 1; i < units.Count; i++)
         {
             var u = units[i];
-            if (u.Dim1 != first.Dim1 || u.Dim2 != first.Dim2 || u.Dim3 != first.Dim3 || u.Weight != first.Weight)
+            if (u.Dim1 != first.Dim1
+                || u.Dim2 != first.Dim2
+                || u.Dim3 != first.Dim3
+                || u.Weight != first.Weight
+                || u.AllowedOrientations != first.AllowedOrientations)
             {
                 return false;
             }
@@ -1260,6 +1384,7 @@ public static class MultiContainerPacker
 
     private static bool AllPlacementsMatch(PackedItemPlacement[] placements, UnitMeta sample)
     {
+        bool allFree = sample.AllowedOrientations == ItemOrientations.All;
         for (int i = 0; i < placements.Length; i++)
         {
             var p = placements[i];
@@ -1267,8 +1392,38 @@ public static class MultiContainerPacker
             {
                 return false;
             }
+
+            if (!allFree && !OrientationMath.IsPlacementAllowed(
+                p.Dim1,
+                p.Dim2,
+                p.Dim3,
+                p.PackDimX,
+                p.PackDimY,
+                p.PackDimZ,
+                sample.AllowedOrientations))
+            {
+                return false;
+            }
         }
         return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FitsTemplateDimensions(in UnitMeta unit, in TemplateInfo ti)
+    {
+        if (unit.AllowedOrientations == ItemOrientations.All)
+        {
+            return unit.SortedA <= ti.SortedA && unit.SortedB <= ti.SortedB && unit.SortedC <= ti.SortedC;
+        }
+
+        return OrientationMath.FitsContainer(
+            unit.Dim1,
+            unit.Dim2,
+            unit.Dim3,
+            unit.AllowedOrientations,
+            ti.Template.Length,
+            ti.Template.Width,
+            ti.Template.Height);
     }
 
     private static bool FitsAnyTemplate(in UnitMeta unit, TemplateInfo[] sortedTemplates)
@@ -1281,7 +1436,7 @@ public static class MultiContainerPacker
                 continue;
             }
 
-            if (unit.SortedA <= ti.SortedA && unit.SortedB <= ti.SortedB && unit.SortedC <= ti.SortedC)
+            if (FitsTemplateDimensions(in unit, in ti))
             {
                 return true;
             }
@@ -1292,8 +1447,18 @@ public static class MultiContainerPacker
 
     private static PackedContainer CreateOversizeContainer(in UnitMeta unit)
     {
-        // Largest dimension along Length (X), middle along Width (Z), smallest along Height (Y)
-        var (a, b, c) = (unit.SortedA, unit.SortedB, unit.SortedC);
+        if (!OrientationMath.TryChooseOversizeOrientation(
+            unit.Dim1,
+            unit.Dim2,
+            unit.Dim3,
+            unit.AllowedOrientations,
+            out decimal px,
+            out decimal py,
+            out decimal pz))
+        {
+            throw new InvalidOperationException("Cannot create an oversized container for an item with no allowed orientations.");
+        }
+
         var placement = new PackedItemPlacement(
             unit.OrigId,
             unit.Dim1,
@@ -1302,15 +1467,15 @@ public static class MultiContainerPacker
             CoordX: 0m,
             CoordY: 0m,
             CoordZ: 0m,
-            PackDimX: c,
-            PackDimY: a,
-            PackDimZ: b);
+            PackDimX: px,
+            PackDimY: py,
+            PackDimZ: pz);
 
         return new PackedContainer(
             Template: null,
-            Length: c,
-            Width: b,
-            Height: a,
+            Length: px,
+            Width: pz,
+            Height: py,
             TotalWeight: unit.Weight,
             VolumeUtilizationPercent: 100m,
             IsOversized: true,

@@ -22,6 +22,7 @@ Up to **100×–100,000× faster** than classic `decimal`-based `CromulentBisget
 ## Key Features
 
 - **0-byte managed allocation hot path:** `FastEbAfitPacker.Pack(...)` and `PackCountOnly(...)` use `stackalloc` + `ArrayPool<T>` integer-indexed `ScrapPad` structures.
+- **Rotation constraints ("This Side Up" & orientation locking):** Per-item `[Flags]` `ItemOrientations` bitmasks (`UprightOnly`, `Fixed`, `All`, `None`, or custom subsets of the 6 orthogonal 3D orientations) across both `FastEbAfitPacker` and `MultiContainerPacker` with 0 B heap allocation on Span APIs.
 - **Scaled integer & `Int128` arithmetic:** Replaces 128-bit `decimal` math in inner packing loops with exact scaled `long`/`Int128` geometry (with exact `decimal` fallback when inputs exceed 6 decimal places).
 - **`O(N · U)` unique-type grouping:** Collapses duplicate dimensions into unique item types with `ulong` bitmask iteration (`BitOperations.TrailingZeroCount`), plus automatic fallback for `> 64` distinct types.
 - **Analytical & branch-and-bound pruning:**
@@ -100,7 +101,51 @@ var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptio
 });
 ```
 
-### 4. Drop-In `CromulentBisgetti.ContainerPacking` Adapter (`FastEbAfit.CromulentBisgetti`)
+### 4. Rotation Constraints ("This Side Up" & Orientation Locking)
+
+FastEbAfit follows the axis convention **`Dim1` = Length (X)**, **`Dim2` = Width (Z)**, and **`Dim3` = Height (Y / up)** — matching `PackingContainerSpec(Length, Width, Height)` and `PackedItemPlacement(PackDimX, PackDimY, PackDimZ)`.
+
+Pass `AllowedOrientations` (defaults to `ItemOrientations.All`) on `PackingItemSpec` or `WeightedItemSpec` using presets (`UprightOnly`, `Fixed`, `All`, `None`) or bitwise combinations of the 6 orthogonal flags (`Dim1X_Dim2Z_Dim3Y`, `Dim2X_Dim1Z_Dim3Y`, `Dim1X_Dim3Z_Dim2Y`, `Dim3X_Dim1Z_Dim2Y`, `Dim2X_Dim3Z_Dim1Y`, `Dim3X_Dim2Z_Dim1Y`). Items with `ItemOrientations.None` have no legal orientation and remain unpacked.
+
+```csharp
+using FastEbAfit;
+
+// Single-container packing with per-item orientation constraints
+var container = new PackingContainerSpec(Id: 1, Length: 70m, Width: 40m, Height: 60m);
+var items = new[]
+{
+    // "This Side Up": keeps Dim3 (Height) vertical along Y, allowing 0° or 90° horizontal yaw
+    new PackingItemSpec(Id: 101, Dim1: 27m, Dim2: 20m, Dim3: 12m, Quantity: 6,
+        AllowedOrientations: ItemOrientations.UprightOnly),
+
+    // Locked orientation: Dim1 -> X, Dim2 -> Z, Dim3 -> Y (no rotation)
+    new PackingItemSpec(Id: 102, Dim1: 30m, Dim2: 15m, Dim3: 25m, Quantity: 2,
+        AllowedOrientations: ItemOrientations.Fixed),
+
+    // Custom [Flags] mask: allow only orientations with Dim2 vertical (along Y)
+    new PackingItemSpec(Id: 103, Dim1: 18m, Dim2: 10m, Dim3: 14m, Quantity: 4,
+        AllowedOrientations: ItemOrientations.Dim1X_Dim3Z_Dim2Y | ItemOrientations.Dim3X_Dim1Z_Dim2Y)
+};
+
+PackResult singleResult = FastEbAfitPacker.Pack(in container, items);
+
+// Multi-container packing also enforces AllowedOrientations (including bulk, downsizing & oversize)
+var templates = new ContainerTemplate[]
+{
+    new(1, "Standard", 50m, 35m, 30m),
+    new(2, "Tall",     50m, 35m, 55m, MaxWeight: 35m)
+};
+
+var weightedItems = new[]
+{
+    new WeightedItemSpec(Id: 201, Dim1: 25m, Dim2: 20m, Dim3: 40m, Weight: 4.5m, Quantity: 4,
+        AllowedOrientations: ItemOrientations.UprightOnly)
+};
+
+MultiContainerPackResult multiResult = MultiContainerPacker.Pack(weightedItems, templates);
+```
+
+### 5. Drop-In `CromulentBisgetti.ContainerPacking` Adapter (`FastEbAfit.CromulentBisgetti`)
 
 ```csharp
 using CromulentBisgetti.ContainerPacking.Algorithms;
@@ -109,6 +154,26 @@ using FastEbAfit.CromulentBisgetti;
 
 IPackingAlgorithm algorithm = new FastEbAfitAlgorithm();
 AlgorithmPackingResult result = algorithm.Run(container, items); // Does not mutate input Item instances
+```
+
+---
+
+## Using with AI Coding Agents (`llms.txt`)
+
+FastEbAfit ships a compact, token-efficient [`llms.txt`](llms.txt) guide at the repository root (and bundled at the root of both NuGet packages) for AI coding assistants and documentation tools such as Context7.
+
+To get accurate code generation right away, point your assistant to [`llms.txt`](llms.txt) or paste this quick context snippet:
+
+```text
+Use FastEbAfit (namespace FastEbAfit) for 3D bin packing:
+- Axis convention: X = Length (Dim1), Z = Width (Dim2), Y = Height / up (Dim3).
+  PackingContainerSpec(Id, Length, Width, Height) -> PackDimX=X, PackDimY=Y (Height), PackDimZ=Z (Width).
+- Rotation constraints: pass AllowedOrientations on PackingItemSpec / WeightedItemSpec
+  (ItemOrientations.All [default], UprightOnly ["This Side Up", Dim3 along Y], Fixed, None, or custom [Flags] bitmasks).
+- API choice: FastEbAfitPacker.PackCountOnly / Pack(Span<T>) for 0 B hot paths;
+  FastEbAfitPacker.Pack(IReadOnlyList<T>) for simple single-container runs;
+  MultiContainerPacker.Pack for multi-box selection, weight caps, and oversize handling;
+  FastEbAfitAlgorithm / FastEbAfitAdapter.Run for CromulentBisgetti drop-in compatibility.
 ```
 
 ---
@@ -146,14 +211,17 @@ _Run locally via `dotnet run --project benchmarks/FastEbAfit.Benchmarks -c Relea
 
 ## Credits & Acknowledgments
 
-- **Author & Maintainer:** Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
-- **Co-author:** **Gemini 4 Neon (High)** (Antigravity / Google DeepMind)
+- **Author, Maintainer & Project Lead:** Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
+- **Co-author:** **Gemini 4 Neon** (Antigravity / Google DeepMind)
 - **Original Algorithm:** Erhan Baltacıoğlu (2001), Air Force Institute of Technology — *The Distributing Container Packing Problem: A 3D Heuristic (EB-AFIT)*
 - **Reference Implementation:** David Chapman — [`3DContainerPacking`](https://github.com/davidmchapman/3DContainerPacking) / `CromulentBisgetti.ContainerPacking` (MIT License)
 
 ### AI Models & Thinking Levels Used
-- **Architecture, planning, design & code review:** Gemini 4 Neon (High)
-- **Parallel implementation, benchmarking & verification (`/swarm`):** Gemini 4 Hydrogen (High)
+- **v1.0.0:**
+  - Architecture, planning, design & code review — **Gemini 4 Neon (High)**
+  - Parallel implementation, benchmarking & verification (`/swarm`) — **Gemini 4 Hydrogen (High)**
+- **v1.1.0:**
+  - Architect, Swarm Conductor & parallel `/swarm` implementation, testing & verification — **Gemini 4 Neon (XHigh)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
 
 ---
 

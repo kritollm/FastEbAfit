@@ -22,21 +22,134 @@ public sealed record ContainerTemplate(
     decimal? MaxWeight = null);
 
 /// <summary>
-/// Item specification with optional weight and quantity for multi-container packing.
+/// Item specification with optional weight, quantity, and rotation constraints for multi-container packing.
 /// </summary>
-/// <param name="Id">Caller-supplied item identifier.</param>
-/// <param name="Dim1">First item dimension.</param>
-/// <param name="Dim2">Second item dimension.</param>
-/// <param name="Dim3">Third item dimension.</param>
-/// <param name="Weight">Weight of a single unit.</param>
-/// <param name="Quantity">Number of units.</param>
-public readonly record struct WeightedItemSpec(
-    int Id,
-    decimal Dim1,
-    decimal Dim2,
-    decimal Dim3,
-    decimal Weight = 0m,
-    int Quantity = 1);
+public readonly record struct WeightedItemSpec
+{
+    /// <summary>Caller-supplied item identifier.</summary>
+    public int Id { get; init; }
+
+    /// <summary>First item dimension (Length along X in the canonical <see cref="ItemOrientations.Fixed"/> orientation).</summary>
+    public decimal Dim1 { get; init; }
+
+    /// <summary>Second item dimension (Width along Z in the canonical <see cref="ItemOrientations.Fixed"/> orientation).</summary>
+    public decimal Dim2 { get; init; }
+
+    /// <summary>Third item dimension (Height along Y / vertical in the canonical <see cref="ItemOrientations.Fixed"/> and <see cref="ItemOrientations.UprightOnly"/> orientations).</summary>
+    public decimal Dim3 { get; init; }
+
+    /// <summary>Weight of a single unit.</summary>
+    public decimal Weight { get; init; }
+
+    /// <summary>Number of units.</summary>
+    public int Quantity { get; init; }
+
+    /// <summary>Permitted 3D orientations for this item (default: <see cref="ItemOrientations.All"/>).</summary>
+    public ItemOrientations AllowedOrientations { get; init; }
+
+    /// <summary>
+    /// Initializes an empty weighted item specification with <see cref="AllowedOrientations"/> defaulted to <see cref="ItemOrientations.All"/>.
+    /// </summary>
+    public WeightedItemSpec()
+    {
+        AllowedOrientations = ItemOrientations.All;
+    }
+
+    /// <summary>
+    /// Initializes a weighted item specification allowing all 6 orthogonal orientations.
+    /// </summary>
+    /// <param name="Id">Caller-supplied item identifier.</param>
+    /// <param name="Dim1">First item dimension (Length along X when upright).</param>
+    /// <param name="Dim2">Second item dimension (Width along Z when upright).</param>
+    /// <param name="Dim3">Third item dimension (Height along Y when upright).</param>
+    /// <param name="Weight">Weight of a single unit.</param>
+    /// <param name="Quantity">Number of units.</param>
+    public WeightedItemSpec(int Id, decimal Dim1, decimal Dim2, decimal Dim3, decimal Weight, int Quantity)
+        : this(Id, Dim1, Dim2, Dim3, Weight, Quantity, ItemOrientations.All)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a weighted item specification with explicit weight, quantity, and allowed orientations.
+    /// </summary>
+    /// <param name="Id">Caller-supplied item identifier.</param>
+    /// <param name="Dim1">First item dimension (Length along X when upright).</param>
+    /// <param name="Dim2">Second item dimension (Width along Z when upright).</param>
+    /// <param name="Dim3">Third item dimension (Height along Y when upright).</param>
+    /// <param name="Weight">Weight of a single unit.</param>
+    /// <param name="Quantity">Number of units.</param>
+    /// <param name="AllowedOrientations">Permitted 3D orientations for this item.</param>
+    public WeightedItemSpec(
+        int Id,
+        decimal Dim1,
+        decimal Dim2,
+        decimal Dim3,
+        decimal Weight = 0m,
+        int Quantity = 1,
+        ItemOrientations AllowedOrientations = ItemOrientations.All)
+    {
+        this.Id = Id;
+        this.Dim1 = Dim1;
+        this.Dim2 = Dim2;
+        this.Dim3 = Dim3;
+        this.Weight = Weight;
+        this.Quantity = Quantity;
+        this.AllowedOrientations = AllowedOrientations;
+    }
+
+    /// <summary>
+    /// Deconstructs this specification into its six v1.0.0 components.
+    /// </summary>
+    /// <param name="Id">Caller-supplied item identifier.</param>
+    /// <param name="Dim1">First item dimension.</param>
+    /// <param name="Dim2">Second item dimension.</param>
+    /// <param name="Dim3">Third item dimension.</param>
+    /// <param name="Weight">Weight of a single unit.</param>
+    /// <param name="Quantity">Number of units.</param>
+    public void Deconstruct(
+        out int Id,
+        out decimal Dim1,
+        out decimal Dim2,
+        out decimal Dim3,
+        out decimal Weight,
+        out int Quantity)
+    {
+        Id = this.Id;
+        Dim1 = this.Dim1;
+        Dim2 = this.Dim2;
+        Dim3 = this.Dim3;
+        Weight = this.Weight;
+        Quantity = this.Quantity;
+    }
+
+    /// <summary>
+    /// Deconstructs this specification into all seven components, including <paramref name="AllowedOrientations"/>.
+    /// </summary>
+    /// <param name="Id">Caller-supplied item identifier.</param>
+    /// <param name="Dim1">First item dimension.</param>
+    /// <param name="Dim2">Second item dimension.</param>
+    /// <param name="Dim3">Third item dimension.</param>
+    /// <param name="Weight">Weight of a single unit.</param>
+    /// <param name="Quantity">Number of units.</param>
+    /// <param name="AllowedOrientations">Permitted 3D orientations for this item.</param>
+    public void Deconstruct(
+        out int Id,
+        out decimal Dim1,
+        out decimal Dim2,
+        out decimal Dim3,
+        out decimal Weight,
+        out int Quantity,
+        out ItemOrientations AllowedOrientations)
+    {
+        Id = this.Id;
+        Dim1 = this.Dim1;
+        Dim2 = this.Dim2;
+        Dim3 = this.Dim3;
+        Weight = this.Weight;
+        Quantity = this.Quantity;
+        AllowedOrientations = this.AllowedOrientations;
+    }
+}
 
 /// <summary>
 /// Configuration options for <see cref="MultiContainerPacker"/>.

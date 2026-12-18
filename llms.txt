@@ -1,0 +1,154 @@
+# FastEbAfit
+
+> High-performance, zero-allocation 3D EB-AFIT single-container and multi-container bin packing library for .NET 8, .NET 9, and .NET 10. Stateless, thread-safe, NativeAOT & trim compatible, MIT licensed.
+
+## Packages
+
+- **`FastEbAfit`**: Zero-dependency core engine (`FastEbAfitPacker` for single-container packing, `MultiContainerPacker` for multi-container selection with weight limits and rotation constraints). `0 B` managed heap allocation on `Span<T>` APIs.
+- **`FastEbAfit.CromulentBisgetti`**: Unofficial drop-in `IPackingAlgorithm` adapter (`FastEbAfitAlgorithm`, `FastEbAfitAdapter.Run`) for `CromulentBisgetti.ContainerPacking`. Never mutates input `Item` instances.
+
+Install via NuGet:
+- `dotnet add package FastEbAfit`
+- `dotnet add package FastEbAfit.CromulentBisgetti`
+
+## API Selection Guide
+
+| Use Case | API | Allocation |
+|---|---|---|
+| Single container (ergonomic managed result) | `FastEbAfitPacker.Pack(in PackingContainerSpec, IReadOnlyList<PackingItemSpec>)` -> `PackResult` | Small result lists |
+| Single container hot path with 3D coordinates | `FastEbAfitPacker.Pack(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>, Span<PackedItemPlacement>, [Span<int> packedCountPerInputSpec,] out int writtenPlacements)` -> `FastPackSummary` | **0 B** |
+| Fast fit / utilization sweep across candidate boxes | `FastEbAfitPacker.PackCountOnly(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>)` -> `FastPackSummary` | **0 B** |
+| Multi-container selection, weight caps, oversize handling | `MultiContainerPacker.Pack(IReadOnlyList<WeightedItemSpec>, IReadOnlyList<ContainerTemplate>, MultiContainerOptions? = null)` -> `MultiContainerPackResult` | Managed result |
+| Drop-in replacement for `CromulentBisgetti.EB_AFIT` | `new FastEbAfitAlgorithm().Run(container, items)` or `FastEbAfitAdapter.Run(container, items)` | Adapter lists only |
+
+## Critical Axis & Orientation Convention
+
+**WARNING — #1 AI Mistake:** In EB-AFIT / FastEbAfit 3D coordinates, **Y is Height (vertical / up)**, **Z is Width**, and **X is Length** — NOT Z-up and NOT Y-width.
+
+- `PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height)`
+  - `Length` -> **X** axis (`[0, Length]`)
+  - `Width` -> **Z** axis (`[0, Width]`)
+  - `Height` -> **Y** axis (`[0, Height]`, vertical / up)
+- `PackingItemSpec(int Id, decimal Dim1, decimal Dim2, decimal Dim3, int Quantity = 1, ItemOrientations AllowedOrientations = ItemOrientations.All)`
+  - Canonical (`Fixed` / `UprightOnly`) mapping: `Dim1` = **Length (X)**, `Dim2` = **Width (Z)**, `Dim3` = **Height (Y / up)**.
+- `WeightedItemSpec(int Id, decimal Dim1, decimal Dim2, decimal Dim3, decimal Weight = 0m, int Quantity = 1, ItemOrientations AllowedOrientations = ItemOrientations.All)`
+  - Same `Dim1 = Length (X)`, `Dim2 = Width (Z)`, `Dim3 = Height (Y / up)` convention.
+- `PackedItemPlacement`:
+  - `CoordX`, `PackDimX` -> **X (Length)**
+  - `CoordY`, `PackDimY` -> **Y (Height / up)**
+  - `CoordZ`, `PackDimZ` -> **Z (Width)**
+  - Occupied box: `[CoordX, CoordX + PackDimX] × [CoordY, CoordY + PackDimY] × [CoordZ, CoordZ + PackDimZ]`.
+
+### `ItemOrientations` (`[Flags] public enum ItemOrientations : byte`)
+
+| Flag / Preset | Value | `PackDimX` (Length) | `PackDimZ` (Width) | `PackDimY` (Height / up) | Meaning |
+|---|---:|---|---|---|---|
+| `None` | `0` | — | — | — | No legal orientation; item stays unpacked |
+| `Dim1X_Dim2Z_Dim3Y` | `1` (`1 << 0`) | `Dim1` | `Dim2` | `Dim3` | Canonical upright (no rotation) |
+| `Dim2X_Dim1Z_Dim3Y` | `2` (`1 << 1`) | `Dim2` | `Dim1` | `Dim3` | 90° horizontal yaw (still upright) |
+| `Dim1X_Dim3Z_Dim2Y` | `4` (`1 << 2`) | `Dim1` | `Dim3` | `Dim2` | `Dim2` vertical along Y |
+| `Dim3X_Dim1Z_Dim2Y` | `8` (`1 << 3`) | `Dim3` | `Dim1` | `Dim2` | `Dim2` vertical along Y, 90° yaw |
+| `Dim2X_Dim3Z_Dim1Y` | `16` (`1 << 4`) | `Dim2` | `Dim3` | `Dim1` | `Dim1` vertical along Y |
+| `Dim3X_Dim2Z_Dim1Y` | `32` (`1 << 5`) | `Dim3` | `Dim2` | `Dim1` | `Dim1` vertical along Y, 90° yaw |
+| `Fixed` | `1` | `Dim1` | `Dim2` | `Dim3` | Alias for `Dim1X_Dim2Z_Dim3Y` (locked) |
+| `UprightOnly` | `3` | `Dim1` or `Dim2` | `Dim2` or `Dim1` | `Dim3` | "This Side Up": `Dim1X_Dim2Z_Dim3Y \| Dim2X_Dim1Z_Dim3Y` |
+| `All` (default) | `63` (`0x3F`) | Any | Any | Any | All 6 orthogonal 3D orientations |
+
+Combine any flags with bitwise OR (`|`) for custom subsets.
+
+## Minimal C# Examples
+
+### 1. Single-Container with Rotation Constraints (`UprightOnly` / `Fixed`)
+
+```csharp
+using FastEbAfit;
+
+var container = new PackingContainerSpec(Id: 1, Length: 70m, Width: 40m, Height: 60m);
+var items = new[]
+{
+    // Dim1=Length(X), Dim2=Width(Z), Dim3=Height(Y/up)
+    new PackingItemSpec(Id: 101, Dim1: 27m, Dim2: 20m, Dim3: 12m, Quantity: 6,
+        AllowedOrientations: ItemOrientations.UprightOnly),
+    new PackingItemSpec(Id: 102, Dim1: 30m, Dim2: 15m, Dim3: 25m, Quantity: 2,
+        AllowedOrientations: ItemOrientations.Fixed)
+};
+
+PackResult result = FastEbAfitPacker.Pack(in container, items);
+// result.Summary.IsCompletePack, result.PackedItems, result.UnpackedItems
+```
+
+### 2. Zero-Allocation `Span<T>` + `PackCountOnly`
+
+```csharp
+using FastEbAfit;
+
+var container = new PackingContainerSpec(1, Length: 70m, Width: 40m, Height: 60m);
+ReadOnlySpan<PackingItemSpec> items =
+[
+    new PackingItemSpec(1, 27m, 20m, 12m, Quantity: 15, AllowedOrientations: ItemOrientations.UprightOnly)
+];
+
+// Sweep box templates with 0 B allocation before materializing coordinates
+FastPackSummary probe = FastEbAfitPacker.PackCountOnly(in container, items);
+if (probe.IsCompletePack)
+{
+    Span<PackedItemPlacement> placements = stackalloc PackedItemPlacement[15];
+    FastPackSummary full = FastEbAfitPacker.Pack(in container, items, placements, out int written);
+    ReadOnlySpan<PackedItemPlacement> used = placements[..written];
+}
+```
+
+### 3. `MultiContainerPacker` with Weight Limits + `UprightOnly`
+
+```csharp
+using FastEbAfit;
+
+var templates = new ContainerTemplate[]
+{
+    new(1, "Standard", Length: 50m, Width: 35m, Height: 30m, MaxWeight: 25m),
+    new(2, "Tall",     Length: 70m, Width: 40m, Height: 60m, MaxWeight: 35m)
+};
+
+var items = new WeightedItemSpec[]
+{
+    new(1, Dim1: 27m, Dim2: 20m, Dim3: 35m, Weight: 4.5m, Quantity: 8,
+        AllowedOrientations: ItemOrientations.UprightOnly),
+    new(2, Dim1: 19m, Dim2: 8m,  Dim3: 12m, Weight: 0.5m, Quantity: 20)
+};
+
+MultiContainerPackResult result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
+{
+    MaxWeightPerContainer = 35m,
+    MaxContainers = 50
+});
+```
+
+### 4. Drop-In `CromulentBisgetti.ContainerPacking` Adapter
+
+```csharp
+using CromulentBisgetti.ContainerPacking.Algorithms;
+using CromulentBisgetti.ContainerPacking.Entities;
+using FastEbAfit.CromulentBisgetti;
+
+IPackingAlgorithm algorithm = new FastEbAfitAlgorithm();
+AlgorithmPackingResult result = algorithm.Run(container, items); // Input items are never mutated
+// Or static helper: FastEbAfitAdapter.Run(container, items)
+```
+
+## Common Pitfalls Checklist
+
+- **Consistent units:** Pass all container and item dimensions in the same length unit (e.g., cm or mm) and all weights in the same weight unit (e.g., kg or lb).
+- **Axis mapping (`Y` = Height, `Z` = Width):** Never map item Height into `Dim2` when using `UprightOnly` or `Fixed`, and always read vertical elevation/extent from `CoordY`/`PackDimY` (not `CoordZ`/`PackDimZ`).
+- **Span buffer sizing:** Pass `destinationPlacements` with capacity `>=` the sum of positive `Quantity` values (always safe). If passing a non-empty `packedCountPerInputSpec` span, its length must be `>= items.Length`.
+- **Two-phase template scanning:** Use `FastEbAfitPacker.PackCountOnly` while testing candidate boxes, and call `FastEbAfitPacker.Pack` once for the chosen box.
+- **Weight limits:** Effective weight limit per template is `min(ContainerTemplate.MaxWeight, MultiContainerOptions.MaxWeightPerContainer)` when both are positive. Negative item weights are clamped to `0m`.
+- **Oversized items (`MultiContainerPacker`):** An item that cannot fit any template under its `AllowedOrientations` or weight cap becomes its own container with `IsOversized == true` and `Template == null`, oriented legally according to `AllowedOrientations`.
+- **`ItemOrientations.None`:** Never placed (even as an oversized container). Remains in `UnpackedItems` and sets `Summary.IsCompletePack = false` (`FastEbAfitPacker`) or `IsSuccessful = false` with an `ErrorMessage` (`MultiContainerPacker`).
+- **Option validation:** `MultiContainerPacker.Pack` throws `ArgumentNullException` for null inputs and `ArgumentOutOfRangeException` for invalid `BulkMinimumQuantity <= 0`, `BulkDominanceRatio` outside `[0, 1]`, `InitialCandidateLimit <= 0`, or `MaxAdaptiveCandidateLimit < InitialCandidateLimit`.
+- **Thread safety & NativeAOT:** `FastEbAfitPacker` and `MultiContainerPacker` are completely stateless, thread-safe for concurrent calls, and NativeAOT / trim compatible.
+
+## Documentation & Links
+
+- [README](https://github.com/kritollm/FastEbAfit/blob/main/README.md): Overview, quickstart examples, and Release x64 benchmarks.
+- [CHANGELOG](https://github.com/kritollm/FastEbAfit/blob/main/CHANGELOG.md): Version history and release notes.
+- [Repository](https://github.com/kritollm/FastEbAfit): Source code, tests, and benchmarks (MIT License).

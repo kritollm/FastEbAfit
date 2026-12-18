@@ -5,6 +5,19 @@ All notable changes to **FastEbAfit** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-18
+
+### Added
+- **`ItemOrientations` `[Flags]` enum (`byte`):** Per-item 3D orthogonal rotation constraints with presets `All` (`0x3F`, default), `UprightOnly` ("This Side Up"), `Fixed`, and `None`, plus all 6 individual orthogonal orientation flags (`Dim1X_Dim2Z_Dim3Y`, `Dim2X_Dim1Z_Dim3Y`, `Dim1X_Dim3Z_Dim2Y`, `Dim3X_Dim1Z_Dim2Y`, `Dim2X_Dim3Z_Dim1Y`, `Dim3X_Dim2Z_Dim1Y`) using the documented `Dim1 = Length (X)`, `Dim2 = Width (Z)`, `Dim3 = Height (Y / up)` convention.
+- **Backward-compatible `AllowedOrientations` API:** Optional `AllowedOrientations` parameter and `init` property (default `ItemOrientations.All`) on `PackingItemSpec` and `WeightedItemSpec`, preserving full v1.0.0 constructor, object-initializer, and `Deconstruct` compatibility.
+- **Single-container rotation constraints (`FastEbAfitPacker`):** Full orientation-mask enforcement across all 6 container variants (disabling symmetric container-variant deduplication when constrained), candidate layer generation, `FindBox`, single-item fast path, homogeneous grid + 2-block guillotine fast path, unique-type grouping (keeping distinct orientation masks separate), `> 64` unique-type fallback, and exact `decimal` fallback. Items with `ItemOrientations.None` remain unpacked without illegal placement.
+- **Multi-container rotation constraints (`MultiContainerPacker`):** Orientation-aware template dimension filtering, bulk optimization, oversize detection and legally oriented oversize containers, weight-trimmed container downsizing, identical-tail container reuse validation, and unpacked handling for `ItemOrientations.None`.
+- **Rotation constraint test coverage:** Comprehensive unit, differential, and randomized fuzz tests covering all 6 orientation flags across all 6 container variants, `UprightOnly`, `Fixed`, `None`, custom bitmasks, fast paths, `decimal` fallback, `> 64` unique types, multi-container flows, and 0-byte hot-path allocation verification.
+- **AI coding agent integration guide (`llms.txt`):** Added a token-efficient [`llms.txt`](llms.txt) reference at the repository root (and bundled at the root of both NuGet packages) plus a README AI-agent integration section documenting API selection, the `X=Length, Z=Width, Y=Height` convention, `ItemOrientations`, and common pitfalls.
+
+### Changed
+- Preserved **0 B managed heap allocation** on `FastEbAfitPacker` `Span<T>` APIs and **exact v1.0.0 parity** when using the default `ItemOrientations.All`.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

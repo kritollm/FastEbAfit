@@ -162,6 +162,7 @@ public static class FastEbAfitPacker
         decimal totalItemVol = 0m;
         decimal maxDim = Math.Max(container.Length, Math.Max(container.Width, container.Height));
         bool anyInvalidItem = false;
+        bool allFreeRotation = true;
 
         for (int i = 0; i < items.Length; i++)
         {
@@ -178,8 +179,21 @@ public static class FastEbAfitPacker
                 continue;
             }
 
-            totalValidCount = checked(totalValidCount + spec.Quantity);
             totalItemVol += (spec.Dim1 * spec.Dim2 * spec.Dim3) * spec.Quantity;
+
+            ItemOrientations allowed = OrientationMath.Normalize(spec.AllowedOrientations);
+            if (allowed == ItemOrientations.None)
+            {
+                anyInvalidItem = true;
+                continue;
+            }
+
+            if (allowed != ItemOrientations.All)
+            {
+                allFreeRotation = false;
+            }
+
+            totalValidCount = checked(totalValidCount + spec.Quantity);
             decimal specMax = Math.Max(spec.Dim1, Math.Max(spec.Dim2, spec.Dim3));
             if (specMax > maxDim)
             {
@@ -243,6 +257,7 @@ public static class FastEbAfitPacker
                 containerVol,
                 totalItemVol,
                 anyInvalidItem,
+                allFreeRotation,
                 destinationPlacements,
                 packedPerSpec,
                 writePlacements,
@@ -257,6 +272,7 @@ public static class FastEbAfitPacker
             containerVol,
             totalItemVol,
             anyInvalidItem,
+            allFreeRotation,
             destinationPlacements,
             packedPerSpec,
             writePlacements,
@@ -285,8 +301,15 @@ public static class FastEbAfitPacker
                 continue;
             }
 
-            if (TryFindSingleFitOrientation(
+            ItemOrientations allowed = OrientationMath.Normalize(spec.AllowedOrientations);
+            if (allowed == ItemOrientations.None)
+            {
+                continue;
+            }
+
+            if (OrientationMath.TryFindSingleFit(
                 spec.Dim1, spec.Dim2, spec.Dim3,
+                allowed,
                 container.Length, container.Height, container.Width,
                 out decimal px, out decimal py, out decimal pz))
             {
@@ -330,22 +353,6 @@ public static class FastEbAfitPacker
             totalItemVol: totalItemVol);
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryFindSingleFitOrientation(
-        decimal d1, decimal d2, decimal d3,
-        decimal limitX, decimal limitY, decimal limitZ,
-        out decimal px, out decimal py, out decimal pz)
-    {
-        if (d1 <= limitX && d2 <= limitY && d3 <= limitZ) { px = d1; py = d2; pz = d3; return true; }
-        if (d1 <= limitX && d3 <= limitY && d2 <= limitZ) { px = d1; py = d3; pz = d2; return true; }
-        if (d2 <= limitX && d1 <= limitY && d3 <= limitZ) { px = d2; py = d1; pz = d3; return true; }
-        if (d2 <= limitX && d3 <= limitY && d1 <= limitZ) { px = d2; py = d3; pz = d1; return true; }
-        if (d3 <= limitX && d1 <= limitY && d2 <= limitZ) { px = d3; py = d1; pz = d2; return true; }
-        if (d3 <= limitX && d2 <= limitY && d1 <= limitZ) { px = d3; py = d2; pz = d1; return true; }
-        px = py = pz = 0m;
-        return false;
-    }
-
     private static bool TryDetermineScale(
         in PackingContainerSpec container,
         ReadOnlySpan<PackingItemSpec> items,
@@ -371,7 +378,8 @@ public static class FastEbAfitPacker
             for (int i = 0; i < items.Length; i++)
             {
                 ref readonly var item = ref items[i];
-                if (item.Quantity <= 0 || item.Dim1 <= 0m || item.Dim2 <= 0m || item.Dim3 <= 0m)
+                if (item.Quantity <= 0 || item.Dim1 <= 0m || item.Dim2 <= 0m || item.Dim3 <= 0m ||
+                    OrientationMath.Normalize(item.AllowedOrientations) == ItemOrientations.None)
                 {
                     continue;
                 }
@@ -453,6 +461,7 @@ public static class FastEbAfitPacker
         public int RunCount;
         public int CurrentRunOffset;
         public int CurrentRunRemaining;
+        public byte AllowedMask;
 
         // Deduplicated orientations for AnalyzeBox (up to 6)
         public int OrientCount;
@@ -477,6 +486,18 @@ public static class FastEbAfitPacker
             TryAddOrient(D2, D3, D1, 3);
             TryAddOrient(D3, D1, D2, 4);
             TryAddOrient(D3, D2, D1, 5);
+        }
+
+        public void InitOrientationsForVariant(int variant)
+        {
+            byte solverMask = OrientationMath.GetSolverOrigIdxMaskForVariant(variant, (ItemOrientations)AllowedMask);
+            OrientCount = 0;
+            if ((solverMask & (1 << 0)) != 0) TryAddOrient(D1, D2, D3, 0);
+            if ((solverMask & (1 << 1)) != 0) TryAddOrient(D1, D3, D2, 1);
+            if ((solverMask & (1 << 2)) != 0) TryAddOrient(D2, D1, D3, 2);
+            if ((solverMask & (1 << 3)) != 0) TryAddOrient(D2, D3, D1, 3);
+            if ((solverMask & (1 << 4)) != 0) TryAddOrient(D3, D1, D2, 4);
+            if ((solverMask & (1 << 5)) != 0) TryAddOrient(D3, D2, D1, 5);
         }
 
         private void TryAddOrient(long x, long y, long z, byte origIdx)
@@ -549,6 +570,7 @@ public static class FastEbAfitPacker
         decimal containerVol,
         decimal totalItemVol,
         bool anyInvalidItem,
+        bool allFreeRotation,
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
@@ -611,6 +633,12 @@ public static class FastEbAfitPacker
                     continue;
                 }
 
+                byte allowedMask = (byte)OrientationMath.Normalize(spec.AllowedOrientations);
+                if (allowedMask == 0)
+                {
+                    continue;
+                }
+
                 long sd1 = (long)(spec.Dim1 * scale);
                 long sd2 = (long)(spec.Dim2 * scale);
                 long sd3 = (long)(spec.Dim3 * scale);
@@ -625,7 +653,7 @@ public static class FastEbAfitPacker
                     allSameSortedDims = false;
                 }
 
-                int hash = HashCode.Combine(sd1, sd2, sd3);
+                int hash = HashCode.Combine(sd1, sd2, sd3, allowedMask);
                 int slot = hash & hashMask;
                 int foundType = -1;
 
@@ -633,7 +661,7 @@ public static class FastEbAfitPacker
                 {
                     int candidate = buckets[slot];
                     ref readonly var t = ref types[candidate];
-                    if (t.D1 == sd1 && t.D2 == sd2 && t.D3 == sd3)
+                    if (t.D1 == sd1 && t.D2 == sd2 && t.D3 == sd3 && t.AllowedMask == allowedMask)
                     {
                         foundType = candidate;
                         break;
@@ -660,9 +688,17 @@ public static class FastEbAfitPacker
                         TotalCount = 0,
                         RemainingCount = 0,
                         RunStart = -1,
-                        RunCount = 0
+                        RunCount = 0,
+                        AllowedMask = allowedMask
                     };
-                    types[foundType].InitOrientations();
+                    if (allFreeRotation)
+                    {
+                        types[foundType].InitOrientations();
+                    }
+                    else
+                    {
+                        types[foundType].InitOrientationsForVariant(1);
+                    }
                 }
 
                 int runIdx = runWriteCount++;
@@ -703,8 +739,9 @@ public static class FastEbAfitPacker
 
                 var activeTypes = types.Slice(0, typeCount);
 
-                // Fast-path 2: Homogeneous identical items (all items share sorted dimensions)
-                if (allSameSortedDims)
+                // Fast-path 2: Homogeneous identical items
+                // (when free rotation: all items share sorted dimensions; when constrained: single unique (D1,D2,D3,AllowedMask) type)
+                if (allFreeRotation ? allSameSortedDims : typeCount == 1)
                 {
                     var plan = FindBestHomogeneousPlanScaled(sL, sW, sH, totalValidCount, ref types[0]);
                     if (plan.TotalCap == 0)
@@ -730,6 +767,7 @@ public static class FastEbAfitPacker
                             sL, sW, sH, scale,
                             totalItemCount, totalValidCount,
                             containerVol, totalItemVol, anyInvalidItem,
+                            allFreeRotation,
                             activeTypes, runs,
                             destinationPlacements, packedPerSpec, writePlacements,
                             out int ebWritten,
@@ -756,6 +794,7 @@ public static class FastEbAfitPacker
                     sL, sW, sH, scale,
                     totalItemCount, totalValidCount,
                     containerVol, totalItemVol, anyInvalidItem,
+                    allFreeRotation,
                     activeTypes, runs,
                     destinationPlacements, packedPerSpec, writePlacements,
                     out writtenPlacements,
@@ -809,15 +848,17 @@ public static class FastEbAfitPacker
         int targetCount,
         ref UniqueTypeScaled firstType)
     {
-        // Orientations are in firstType.OrientCount (using firstType's canonical scaled dims)
+        // Orientations are in firstType.OrientCount (real-world Variant 1 orientations filtered by AllowedMask)
         int oCount = firstType.OrientCount;
         Span<HomogeneousOrientScaled> orients = stackalloc HomogeneousOrientScaled[6];
-        long minDim = long.MaxValue;
+        long minDx = long.MaxValue, minDy = long.MaxValue, minDz = long.MaxValue;
         for (int o = 0; o < oCount; o++)
         {
             firstType.GetOrient(o, out long dx, out long dy, out long dz, out byte origIdx);
             orients[o] = new HomogeneousOrientScaled(dx, dy, dz, origIdx);
-            if (dx < minDim) minDim = dx;
+            if (dx < minDx) minDx = dx;
+            if (dy < minDy) minDy = dy;
+            if (dz < minDz) minDz = dz;
         }
 
         // 1. Best 1-block grid
@@ -868,7 +909,7 @@ public static class FastEbAfitPacker
             for (long k = nx1; k >= minKx; k--)
             {
                 long remL = sL - k * p.Dx;
-                if (remL < minDim) continue;
+                if (remL < minDx) continue;
                 int c1 = ClampToTarget(k, ny1, nz1, targetCount);
                 if (BestGridForBox(remL, sH, sW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
@@ -892,7 +933,7 @@ public static class FastEbAfitPacker
             for (long k = ny1; k >= minKy; k--)
             {
                 long remH = sH - k * p.Dy;
-                if (remH < minDim) continue;
+                if (remH < minDy) continue;
                 int c1 = ClampToTarget(nx1, k, nz1, targetCount);
                 if (BestGridForBox(sL, remH, sW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
@@ -916,7 +957,7 @@ public static class FastEbAfitPacker
             for (long k = nz1; k >= minKz; k--)
             {
                 long remW = sW - k * p.Dz;
-                if (remW < minDim) continue;
+                if (remW < minDz) continue;
                 int c1 = ClampToTarget(nx1, ny1, k, targetCount);
                 if (BestGridForBox(sL, sH, remW, orients.Slice(0, oCount), targetCount, out int c2, out var o2, out long nx2, out long ny2, out long nz2))
                 {
@@ -1157,6 +1198,7 @@ public static class FastEbAfitPacker
 
         public ulong ActiveMask;
         public bool UseMask;
+        public bool AllFreeRotation;
         public long GlobalMinDim;
     }
 
@@ -1164,6 +1206,7 @@ public static class FastEbAfitPacker
         long sL, long sW, long sH, long scale,
         int totalItemCount, int totalValidCount,
         decimal containerVol, decimal totalItemVol, bool anyInvalidItem,
+        bool allFreeRotation,
         Span<UniqueTypeScaled> types,
         Span<IdRun> runs,
         Span<PackedItemPlacement> destinationPlacements,
@@ -1189,6 +1232,7 @@ public static class FastEbAfitPacker
             TotalItemVolume = ComputeScaledTotalVolume(types),
             TotalValidItems = totalValidCount,
             UseMask = types.Length <= 64,
+            AllFreeRotation = allFreeRotation,
             GlobalMinDim = globalMinDim
         };
         ulong initialMask = types.Length >= 64 ? ulong.MaxValue : (1UL << types.Length) - 1UL;
@@ -1214,24 +1258,36 @@ public static class FastEbAfitPacker
             {
                 GetVariantContainerDims(variant, sL, sW, sH, out long vpx, out long vpy, out long vpz);
 
-                // Deduplicate symmetric container orientations (cube=1, square prism=3, general=6)
-                bool dup = false;
-                for (int s = 0; s < seenCount; s++)
+                if (allFreeRotation)
                 {
-                    if (seenVariants[s].px == vpx && seenVariants[s].py == vpy && seenVariants[s].pz == vpz)
+                    // Deduplicate symmetric container orientations (cube=1, square prism=3, general=6)
+                    bool dup = false;
+                    for (int s = 0; s < seenCount; s++)
                     {
-                        dup = true;
-                        break;
+                        if (seenVariants[s].px == vpx && seenVariants[s].py == vpy && seenVariants[s].pz == vpz)
+                        {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (dup) continue;
+                    seenVariants[seenCount++] = (vpx, vpy, vpz);
+                }
+                else
+                {
+                    for (int u = 0; u < types.Length; u++)
+                    {
+                        types[u].InitOrientationsForVariant(variant);
                     }
                 }
-                if (dup) continue;
-                seenVariants[seenCount++] = (vpx, vpy, vpz);
 
                 state.Px = vpx;
                 state.Py = vpy;
                 state.Pz = vpz;
 
-                int layerCount = ListCandidateLayersScaled(types, vpx, vpy, vpz, layers);
+                int layerCount = allFreeRotation
+                    ? ListCandidateLayersScaled(types, vpx, vpy, vpz, layers)
+                    : ListCandidateLayersScaledConstrained(types, vpx, vpy, vpz, layers);
                 if (layerCount == 0) continue;
 
                 // Stable sort by LayerEval ascending
@@ -1240,7 +1296,6 @@ public static class FastEbAfitPacker
                 for (int li = 0; li < layerCount; li++)
                 {
                     ResetTypesForIteration(types, runs);
-        state.ActiveMask = types.Length >= 64 ? ulong.MaxValue : (1UL << types.Length) - 1UL;
                     state.ActiveMask = initialMask;
                     state.PackedVolume = 0;
                     state.PackedItemCount = 0;
@@ -1453,6 +1508,60 @@ public static class FastEbAfitPacker
         return len;
     }
 
+    private static int ListCandidateLayersScaledConstrained(
+        Span<UniqueTypeScaled> types,
+        long px, long py, long pz,
+        Span<CandidateLayerScaled> layers)
+    {
+        int len = 0;
+        int uCount = types.Length;
+
+        for (int u = 0; u < uCount; u++)
+        {
+            ref readonly var tu = ref types[u];
+            int oCount = tu.OrientCount;
+            for (int o = 0; o < oCount; o++)
+            {
+                ref readonly var ori = ref tu.Orients[o];
+                long exdim = ori.Dy;
+                if (exdim > py || ori.Dx > px || ori.Dz > pz)
+                {
+                    continue;
+                }
+
+                // Deduplicate exdim
+                bool exists = false;
+                for (int i = 0; i < len; i++)
+                {
+                    if (layers[i].LayerDim == exdim)
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (exists) continue;
+
+                long eval = 0;
+                for (int v = 0; v < uCount; v++)
+                {
+                    ref readonly var tv = ref types[v];
+                    int voCount = tv.OrientCount;
+                    long minD = Math.Abs(exdim - tv.Orients[0].Dy);
+                    for (int vo = 1; vo < voCount; vo++)
+                    {
+                        long diff = Math.Abs(exdim - tv.Orients[vo].Dy);
+                        if (diff < minD) minD = diff;
+                    }
+                    eval += minD * tv.TotalCount;
+                }
+
+                layers[len++] = new CandidateLayerScaled { LayerDim = exdim, LayerEval = eval };
+            }
+        }
+
+        return len;
+    }
+
     private static void SortLayersScaled(Span<CandidateLayerScaled> layers)
     {
         // Insertion sort: layer counts are small (typically 1..50), fast and strictly stable
@@ -1476,6 +1585,11 @@ public static class FastEbAfitPacker
         long px, long remainPy, long pz)
     {
         Int128 maxContainerRemVol = (Int128)px * remainPy * pz;
+        if (!state.AllFreeRotation)
+        {
+            return ComputeRemainingUpperBoundConstrained(ref state, types, px, remainPy, pz, maxContainerRemVol);
+        }
+
         Sort3(px, remainPy, pz, out long c0, out long c1, out long c2);
 
         Int128 fitVol = 0;
@@ -1510,8 +1624,65 @@ public static class FastEbAfitPacker
         return fitVol;
     }
 
+    private static Int128 ComputeRemainingUpperBoundConstrained(
+        ref ScaledSolverState state,
+        Span<UniqueTypeScaled> types,
+        long px, long remainPy, long pz,
+        Int128 maxContainerRemVol)
+    {
+        Int128 fitVol = 0;
+        if (state.UseMask)
+        {
+            ulong m = state.ActiveMask;
+            while (m != 0)
+            {
+                int u = BitOperations.TrailingZeroCount(m);
+                m &= m - 1;
+                ref readonly var t = ref types[u];
+                int oCount = t.OrientCount;
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref t.Orients[o];
+                    if (ori.Dx <= px && ori.Dy <= remainPy && ori.Dz <= pz)
+                    {
+                        fitVol += t.Volume * t.RemainingCount;
+                        if (fitVol >= maxContainerRemVol) return maxContainerRemVol;
+                        break;
+                    }
+                }
+            }
+        }
+        else
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var t = ref types[u];
+                if (t.RemainingCount <= 0) continue;
+                int oCount = t.OrientCount;
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref t.Orients[o];
+                    if (ori.Dx <= px && ori.Dy <= remainPy && ori.Dz <= pz)
+                    {
+                        fitVol += t.Volume * t.RemainingCount;
+                        if (fitVol >= maxContainerRemVol) return maxContainerRemVol;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return fitVol;
+    }
+
     private static void FindNextLayerScaled(ref ScaledSolverState state, Span<UniqueTypeScaled> types)
     {
+        if (!state.AllFreeRotation)
+        {
+            FindNextLayerScaledConstrained(ref state, types);
+            return;
+        }
+
         long eval = long.MaxValue;
         long bestThickness = 0;
         long remainPy = state.RemainPy;
@@ -1637,6 +1808,150 @@ public static class FastEbAfitPacker
                         long d3 = Math.Abs(exdim - tv.D3);
                         long minD = d1 < d2 ? d1 : d2;
                         if (d3 < minD) minD = d3;
+                        layereval += minD * tv.RemainingCount;
+                        if (layereval >= eval) break;
+                    }
+
+                    if (layereval < eval)
+                    {
+                        eval = layereval;
+                        bestThickness = exdim;
+                        if (eval == 0) goto Done;
+                    }
+                }
+            }
+        }
+
+    Done:
+        state.LayerThickness = bestThickness;
+        if (bestThickness == 0 || bestThickness > remainPy)
+        {
+            state.Packing = false;
+        }
+    }
+
+    private static void FindNextLayerScaledConstrained(ref ScaledSolverState state, Span<UniqueTypeScaled> types)
+    {
+        long eval = long.MaxValue;
+        long bestThickness = 0;
+        long remainPy = state.RemainPy;
+        long px = state.Px;
+        long pz = state.Pz;
+
+        Span<long> tested = stackalloc long[32];
+        int testedCount = 0;
+
+        if (state.UseMask)
+        {
+            ulong mask = state.ActiveMask;
+            if (BitOperations.PopCount(mask) == 1)
+            {
+                int u = BitOperations.TrailingZeroCount(mask);
+                ref readonly var tu = ref types[u];
+                int oCount = tu.OrientCount;
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref tu.Orients[o];
+                    if (ori.Dy <= remainPy && ori.Dx <= px && ori.Dz <= pz)
+                    {
+                        bestThickness = ori.Dy;
+                        break;
+                    }
+                }
+                state.LayerThickness = bestThickness;
+                if (bestThickness == 0 || bestThickness > remainPy) state.Packing = false;
+                return;
+            }
+
+            ulong mU = mask;
+            while (mU != 0)
+            {
+                int u = BitOperations.TrailingZeroCount(mU);
+                mU &= mU - 1;
+                ref readonly var tu = ref types[u];
+                int oCount = tu.OrientCount;
+
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref tu.Orients[o];
+                    long exdim = ori.Dy;
+                    if (exdim > remainPy || ori.Dx > px || ori.Dz > pz)
+                    {
+                        continue;
+                    }
+
+                    bool seen = false;
+                    for (int t = 0; t < testedCount; t++)
+                    {
+                        if (tested[t] == exdim) { seen = true; break; }
+                    }
+                    if (seen) continue;
+                    if (testedCount < tested.Length) tested[testedCount++] = exdim;
+
+                    long layereval = 0;
+                    ulong mV = mask;
+                    while (mV != 0)
+                    {
+                        int v = BitOperations.TrailingZeroCount(mV);
+                        mV &= mV - 1;
+                        ref readonly var tv = ref types[v];
+                        int voCount = tv.OrientCount;
+                        long minD = Math.Abs(exdim - tv.Orients[0].Dy);
+                        for (int vo = 1; vo < voCount; vo++)
+                        {
+                            long diff = Math.Abs(exdim - tv.Orients[vo].Dy);
+                            if (diff < minD) minD = diff;
+                        }
+                        layereval += minD * tv.RemainingCount;
+                        if (layereval >= eval) break;
+                    }
+
+                    if (layereval < eval)
+                    {
+                        eval = layereval;
+                        bestThickness = exdim;
+                        if (eval == 0) goto Done;
+                    }
+                }
+            }
+        }
+        else
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var tu = ref types[u];
+                if (tu.RemainingCount <= 0) continue;
+                int oCount = tu.OrientCount;
+
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref tu.Orients[o];
+                    long exdim = ori.Dy;
+                    if (exdim > remainPy || ori.Dx > px || ori.Dz > pz)
+                    {
+                        continue;
+                    }
+
+                    bool seen = false;
+                    for (int t = 0; t < testedCount; t++)
+                    {
+                        if (tested[t] == exdim) { seen = true; break; }
+                    }
+                    if (seen) continue;
+                    if (testedCount < tested.Length) tested[testedCount++] = exdim;
+
+                    long layereval = 0;
+                    for (int v = 0; v < types.Length; v++)
+                    {
+                        ref readonly var tv = ref types[v];
+                        if (tv.RemainingCount <= 0) continue;
+                        int voCount = tv.OrientCount;
+                        long minD = Math.Abs(exdim - tv.Orients[0].Dy);
+                        for (int vo = 1; vo < voCount; vo++)
+                        {
+                            long diff = Math.Abs(exdim - tv.Orients[vo].Dy);
+                            if (diff < minD) minD = diff;
+                        }
                         layereval += minD * tv.RemainingCount;
                         if (layereval >= eval) break;
                     }
@@ -2347,6 +2662,14 @@ public static class FastEbAfitPacker
         bool writePlacements,
         out int writtenPlacements)
     {
+        if (!state.AllFreeRotation)
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                types[u].InitOrientationsForVariant(bestVariant);
+            }
+        }
+
         GetVariantContainerDims(bestVariant, sL, sW, sH, out long vpx, out long vpy, out long vpz);
         state.Px = vpx;
         state.Py = vpy;
@@ -2405,6 +2728,17 @@ public static class FastEbAfitPacker
 
     #region Exact Decimal Fallback (for >6 decimal place inputs or extreme magnitudes)
 
+    private struct OrientEntryDecimal
+    {
+        public decimal Dx, Dy, Dz;
+    }
+
+    [InlineArray(6)]
+    private struct OrientArray6Decimal
+    {
+        private OrientEntryDecimal _element0;
+    }
+
     private struct UniqueTypeDecimal
     {
         public decimal D1, D2, D3;
@@ -2415,6 +2749,35 @@ public static class FastEbAfitPacker
         public int RunCount;
         public int CurrentRunOffset;
         public int CurrentRunRemaining;
+        public byte AllowedMask;
+        public int OrientCount;
+        public OrientArray6Decimal Orients;
+
+        public void InitOrientationsForVariant(int variant)
+        {
+            byte solverMask = OrientationMath.GetSolverOrigIdxMaskForVariant(variant, (ItemOrientations)AllowedMask);
+            OrientCount = 0;
+            if ((solverMask & (1 << 0)) != 0) TryAddOrient(D1, D2, D3);
+            if ((solverMask & (1 << 1)) != 0) TryAddOrient(D1, D3, D2);
+            if ((solverMask & (1 << 2)) != 0) TryAddOrient(D2, D1, D3);
+            if ((solverMask & (1 << 3)) != 0) TryAddOrient(D2, D3, D1);
+            if ((solverMask & (1 << 4)) != 0) TryAddOrient(D3, D1, D2);
+            if ((solverMask & (1 << 5)) != 0) TryAddOrient(D3, D2, D1);
+        }
+
+        private void TryAddOrient(decimal x, decimal y, decimal z)
+        {
+            for (int i = 0; i < OrientCount; i++)
+            {
+                ref readonly var e = ref Orients[i];
+                if (e.Dx == x && e.Dy == y && e.Dz == z)
+                {
+                    return;
+                }
+            }
+
+            Orients[OrientCount++] = new OrientEntryDecimal { Dx = x, Dy = y, Dz = z };
+        }
     }
 
     private struct ScrapPadNodeDecimal
@@ -2453,6 +2816,7 @@ public static class FastEbAfitPacker
         public bool Evened;
         public bool PackingBest;
         public bool HundredPercentPacked;
+        public bool AllFreeRotation;
 
         public decimal PackedVolume;
         public decimal TotalContainerVolume;
@@ -2473,6 +2837,7 @@ public static class FastEbAfitPacker
         decimal containerVol,
         decimal totalItemVol,
         bool anyInvalidItem,
+        bool allFreeRotation,
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
@@ -2496,10 +2861,13 @@ public static class FastEbAfitPacker
             ref readonly var spec = ref items[i];
             if (spec.Quantity <= 0 || spec.Dim1 <= 0m || spec.Dim2 <= 0m || spec.Dim3 <= 0m) continue;
 
+            byte allowedMask = (byte)OrientationMath.Normalize(spec.AllowedOrientations);
+            if (allowedMask == 0) continue;
+
             int found = -1;
             for (int u = 0; u < typeCount; u++)
             {
-                if (types[u].D1 == spec.Dim1 && types[u].D2 == spec.Dim2 && types[u].D3 == spec.Dim3)
+                if (types[u].D1 == spec.Dim1 && types[u].D2 == spec.Dim2 && types[u].D3 == spec.Dim3 && types[u].AllowedMask == allowedMask)
                 {
                     found = u;
                     break;
@@ -2515,7 +2883,8 @@ public static class FastEbAfitPacker
                     D2 = spec.Dim2,
                     D3 = spec.Dim3,
                     Volume = spec.Dim1 * spec.Dim2 * spec.Dim3,
-                    RunStart = -1
+                    RunStart = -1,
+                    AllowedMask = allowedMask
                 };
             }
 
@@ -2530,8 +2899,10 @@ public static class FastEbAfitPacker
 
         var runs = new IdRun[runWriteCount];
         int fp = 0;
+        decimal validItemVol = 0m;
         for (int u = 0; u < typeCount; u++)
         {
+            validItemVol += types[u].Volume * types[u].TotalCount;
             int curr = types[u].RunStart;
             types[u].RunStart = fp;
             while (curr != -1)
@@ -2548,8 +2919,9 @@ public static class FastEbAfitPacker
         var state = new DecimalSolverState
         {
             TotalContainerVolume = container.Length * container.Height * container.Width,
-            TotalItemVolume = totalItemVol,
-            TotalValidItems = totalValidCount
+            TotalItemVolume = validItemVol,
+            TotalValidItems = totalValidCount,
+            AllFreeRotation = allFreeRotation
         };
 
         decimal bestVolume = 0m;
@@ -2563,20 +2935,32 @@ public static class FastEbAfitPacker
         for (int variant = 1; variant <= 6; variant++)
         {
             GetVariantContainerDimsDecimal(variant, container.Length, container.Width, container.Height, out decimal vpx, out decimal vpy, out decimal vpz);
-            bool dup = false;
-            for (int s = 0; s < seenCount; s++)
+            if (allFreeRotation)
             {
-                if (seenVariants[s].px == vpx && seenVariants[s].py == vpy && seenVariants[s].pz == vpz)
+                bool dup = false;
+                for (int s = 0; s < seenCount; s++)
                 {
-                    dup = true;
-                    break;
+                    if (seenVariants[s].px == vpx && seenVariants[s].py == vpy && seenVariants[s].pz == vpz)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) continue;
+                seenVariants[seenCount++] = (vpx, vpy, vpz);
+            }
+            else
+            {
+                for (int u = 0; u < activeTypes.Length; u++)
+                {
+                    activeTypes[u].InitOrientationsForVariant(variant);
                 }
             }
-            if (dup) continue;
-            seenVariants[seenCount++] = (vpx, vpy, vpz);
 
             state.Px = vpx; state.Py = vpy; state.Pz = vpz;
-            int layerCount = ListCandidateLayersDecimal(activeTypes, vpx, vpy, vpz, layers);
+            int layerCount = allFreeRotation
+                ? ListCandidateLayersDecimal(activeTypes, vpx, vpy, vpz, layers)
+                : ListCandidateLayersDecimalConstrained(activeTypes, vpx, vpy, vpz, layers);
             if (layerCount == 0) continue;
 
             for (int i = 1; i < layerCount; i++)
@@ -2656,6 +3040,14 @@ public static class FastEbAfitPacker
         if (writePlacements && destinationPlacements.Length < bestPackedCount)
         {
             throw new ArgumentException("Destination span is smaller than packed item count.", nameof(destinationPlacements));
+        }
+
+        if (!allFreeRotation)
+        {
+            for (int u = 0; u < activeTypes.Length; u++)
+            {
+                activeTypes[u].InitOrientationsForVariant(bestVariant);
+            }
         }
 
         GetVariantContainerDimsDecimal(bestVariant, container.Length, container.Width, container.Height, out decimal bpx, out decimal bpy, out decimal bpz);
@@ -2757,32 +3149,104 @@ public static class FastEbAfitPacker
         return len;
     }
 
+    private static int ListCandidateLayersDecimalConstrained(Span<UniqueTypeDecimal> types, decimal px, decimal py, decimal pz, Span<CandidateLayerDecimal> layers)
+    {
+        int len = 0;
+        for (int u = 0; u < types.Length; u++)
+        {
+            ref readonly var tu = ref types[u];
+            int oCount = tu.OrientCount;
+            for (int o = 0; o < oCount; o++)
+            {
+                ref readonly var ori = ref tu.Orients[o];
+                decimal exdim = ori.Dy;
+                if (exdim > py || ori.Dx > px || ori.Dz > pz) continue;
+
+                bool exists = false;
+                for (int i = 0; i < len; i++) { if (layers[i].LayerDim == exdim) { exists = true; break; } }
+                if (exists) continue;
+
+                decimal eval = 0m;
+                for (int v = 0; v < types.Length; v++)
+                {
+                    ref readonly var tv = ref types[v];
+                    int voCount = tv.OrientCount;
+                    decimal minD = Math.Abs(exdim - tv.Orients[0].Dy);
+                    for (int vo = 1; vo < voCount; vo++)
+                    {
+                        decimal diff = Math.Abs(exdim - tv.Orients[vo].Dy);
+                        if (diff < minD) minD = diff;
+                    }
+                    eval += minD * tv.TotalCount;
+                }
+                layers[len++] = new CandidateLayerDecimal { LayerDim = exdim, LayerEval = eval };
+            }
+        }
+        return len;
+    }
+
     private static void FindNextLayerDecimal(ref DecimalSolverState state, Span<UniqueTypeDecimal> types)
     {
         decimal eval = decimal.MaxValue;
         decimal bestThickness = 0m;
-        for (int u = 0; u < types.Length; u++)
-        {
-            ref readonly var tu = ref types[u];
-            if (tu.RemainingCount <= 0) continue;
-            for (int y = 0; y < 3; y++)
-            {
-                decimal exdim = y == 0 ? tu.D1 : y == 1 ? tu.D2 : tu.D3;
-                decimal dim2 = y == 0 ? tu.D2 : tu.D1;
-                decimal dim3 = y == 2 ? tu.D2 : tu.D3;
-                if (exdim > state.RemainPy || !((dim2 <= state.Px && dim3 <= state.Pz) || (dim3 <= state.Px && dim2 <= state.Pz))) continue;
 
-                decimal layereval = 0m;
-                for (int v = 0; v < types.Length; v++)
+        if (state.AllFreeRotation)
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var tu = ref types[u];
+                if (tu.RemainingCount <= 0) continue;
+                for (int y = 0; y < 3; y++)
                 {
-                    ref readonly var tv = ref types[v];
-                    if (tv.RemainingCount <= 0) continue;
-                    decimal minD = Math.Min(Math.Abs(exdim - tv.D1), Math.Min(Math.Abs(exdim - tv.D2), Math.Abs(exdim - tv.D3)));
-                    layereval += minD * tv.RemainingCount;
+                    decimal exdim = y == 0 ? tu.D1 : y == 1 ? tu.D2 : tu.D3;
+                    decimal dim2 = y == 0 ? tu.D2 : tu.D1;
+                    decimal dim3 = y == 2 ? tu.D2 : tu.D3;
+                    if (exdim > state.RemainPy || !((dim2 <= state.Px && dim3 <= state.Pz) || (dim3 <= state.Px && dim2 <= state.Pz))) continue;
+
+                    decimal layereval = 0m;
+                    for (int v = 0; v < types.Length; v++)
+                    {
+                        ref readonly var tv = ref types[v];
+                        if (tv.RemainingCount <= 0) continue;
+                        decimal minD = Math.Min(Math.Abs(exdim - tv.D1), Math.Min(Math.Abs(exdim - tv.D2), Math.Abs(exdim - tv.D3)));
+                        layereval += minD * tv.RemainingCount;
+                    }
+                    if (layereval < eval) { eval = layereval; bestThickness = exdim; }
                 }
-                if (layereval < eval) { eval = layereval; bestThickness = exdim; }
             }
         }
+        else
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var tu = ref types[u];
+                if (tu.RemainingCount <= 0) continue;
+                int oCount = tu.OrientCount;
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref tu.Orients[o];
+                    decimal exdim = ori.Dy;
+                    if (exdim > state.RemainPy || ori.Dx > state.Px || ori.Dz > state.Pz) continue;
+
+                    decimal layereval = 0m;
+                    for (int v = 0; v < types.Length; v++)
+                    {
+                        ref readonly var tv = ref types[v];
+                        if (tv.RemainingCount <= 0) continue;
+                        int voCount = tv.OrientCount;
+                        decimal minD = Math.Abs(exdim - tv.Orients[0].Dy);
+                        for (int vo = 1; vo < voCount; vo++)
+                        {
+                            decimal diff = Math.Abs(exdim - tv.Orients[vo].Dy);
+                            if (diff < minD) minD = diff;
+                        }
+                        layereval += minD * tv.RemainingCount;
+                    }
+                    if (layereval < eval) { eval = layereval; bestThickness = exdim; }
+                }
+            }
+        }
+
         state.LayerThickness = bestThickness;
         if (bestThickness == 0m || bestThickness > state.RemainPy) state.Packing = false;
     }
@@ -2793,17 +3257,35 @@ public static class FastEbAfitPacker
         state.BBfx = state.BBfy = state.BBfz = decimal.MaxValue;
         state.BoxType = -1;
         state.BBoxType = -1;
-        for (int u = 0; u < types.Length; u++)
+
+        if (state.AllFreeRotation)
         {
-            ref readonly var t = ref types[u];
-            if (t.RemainingCount <= 0) continue;
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D1, t.D2, t.D3);
-            if (t.D1 == t.D3 && t.D3 == t.D2) continue;
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D1, t.D3, t.D2);
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D2, t.D1, t.D3);
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D2, t.D3, t.D1);
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D3, t.D1, t.D2);
-            AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D3, t.D2, t.D1);
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var t = ref types[u];
+                if (t.RemainingCount <= 0) continue;
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D1, t.D2, t.D3);
+                if (t.D1 == t.D3 && t.D3 == t.D2) continue;
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D1, t.D3, t.D2);
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D2, t.D1, t.D3);
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D2, t.D3, t.D1);
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D3, t.D1, t.D2);
+                AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, t.D3, t.D2, t.D1);
+            }
+        }
+        else
+        {
+            for (int u = 0; u < types.Length; u++)
+            {
+                ref readonly var t = ref types[u];
+                if (t.RemainingCount <= 0) continue;
+                int oCount = t.OrientCount;
+                for (int o = 0; o < oCount; o++)
+                {
+                    ref readonly var ori = ref t.Orients[o];
+                    AnalyzeBoxDecimal(ref state, u, hmx, hy, hmy, hz, hmz, ori.Dx, ori.Dy, ori.Dz);
+                }
+            }
         }
     }
 
