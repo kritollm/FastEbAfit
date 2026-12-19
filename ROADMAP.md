@@ -8,7 +8,7 @@ Ideas and future enhancements under evaluation for **FastEbAfit** (post-`v1.2.0`
 
 ### 1. Weight-Aware & Dominant-Resource Item Ordering (`MultiContainerOptions`)
 - **Problem:** `MultiContainerPacker` currently sorts candidate items strictly by `Volume DESC`, preserving input order on equal-volume ties. On weight-constrained orders with mixed densities (e.g., identical box sizes with both heavy 12 kg and light 1 kg SKUs under a 25 kg cap), packing light items first consumes the light "weight filler" items in early boxes, leaving heavy items stranded at the end with wasted weight capacity per box (e.g., `2×12 kg = 24 kg` instead of `2×12 kg + 1×1 kg = 25 kg`, adding an extra shipping carton).
-- **Empirical finding:** On our `SameDims_DiffWeights` fixture (`250 kg` total, `25 kg` cap ⇒ theoretical lower bound of 10 boxes), placing heavier items first lets the existing `TrimByWeight` logic pair heavy + light items automatically to hit **10 boxes at 100% weight utilization** (vs. 11 boxes in input order and 12 boxes light-first). Across 500 randomized weight-constrained multi-container orders with shared dimensions, simply breaking equal-volume ties by `Weight DESC` won **3:1** on container count (`15` wins vs. `5` losses).
+- **Empirical finding:** On our `SameDims_DiffWeights` fixture (`250 kg` total, `25 kg` cap ⇒ theoretical lower bound of 10 boxes), placing heavier items first lets the existing weight-trim logic (`TrimEntry`) pair heavy + light items automatically to hit **10 boxes at 100% weight utilization** (vs. 11 boxes in input order and 12 boxes light-first). Across 500 randomized weight-constrained multi-container orders with shared dimensions, simply breaking equal-volume ties by `Weight DESC` won **3:1** on container count (`15` wins vs. `5` losses).
 - **Trade-off:** For `MaxContainers = 1` (packing maximum item count into a single box), packing lighter items first can fit more units, so the default ordering must remain backward-compatible.
 - **Proposed design (opt-in `MultiContainerOrderingStrategy` on `MultiContainerOptions`):**
   - `VolumeThenInputOrder` (default — 100% backward-compatible with `v1.0.0`–`v1.2.0`).
@@ -25,7 +25,13 @@ Ideas and future enhancements under evaluation for **FastEbAfit** (post-`v1.2.0`
   - When at least one item is constrained and the container permits multiple orientations, evaluate only the distinct valid container-up orientations (at most 3 for `UprightOnly` items, at most 6 for `Fixed`), pick the best utilization, and expose the chosen effective container dimensions/orientation on the result.
 - **Explicit non-goal:** Do *not* add a container-level policy that overrides individual item rotation physics — whether an item may lie on its side belongs on the item (`PackingItemSpec` / `WeightedItemSpec`), not the carton.
 
-### 3. Other Packing Constraints Under Consideration
+### 3. Runnable Differential-Test CLI Harness (Bring Your Own Order Data)
+- **Problem:** Teams evaluating a drop-in migration from `CromulentBisgetti.EB_AFIT` want hard evidence on their own real shipment shapes before switching in production.
+- **Proposed design:**
+  - Package the existing reference-parity logic (`ReferenceParityAndComparisonTests`) and strict zero-epsilon geometry validation (`GeometryTestAssertions.AssertStrictBoundsAndZeroOverlap`) into a lightweight runnable CLI tool (e.g., `tools/FastEbAfit.DiffHarness`).
+  - Accept user-supplied order datasets (JSON or CSV) and report side-by-side timing, managed heap allocations, packed count, packed volume, and strict zero-overlap / container-bounds verification for both `CromulentBisgetti.EB_AFIT` and `FastEbAfit`.
+
+### 4. Other Packing Constraints Under Consideration
 - **Stacking / fragile rules:** Per-item `DoNotStackOnTop` (top-layer-only items) or maximum load-bearing weight above an item.
 - **Base support / gravity validation:** Optional minimum bottom-face support threshold so heavy items are not cantilevered over air.
 - **Single-container weight limit:** Optional weight cap directly in `FastEbAfitPacker` (currently handled in `MultiContainerPacker`).
