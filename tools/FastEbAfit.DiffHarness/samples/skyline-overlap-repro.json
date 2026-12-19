@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "name": "EqualNeighborSkyline_14x5x1",
+      "container": {
+        "id": 1,
+        "length": 14,
+        "width": 5,
+        "height": 1
+      },
+      "items": [
+        { "id": 1, "dim1": 6, "dim2": 5, "dim3": 1, "quantity": 1 },
+        { "id": 2, "dim1": 5, "dim2": 3, "dim3": 1, "quantity": 1 },
+        { "id": 3, "dim1": 3, "dim2": 5, "dim3": 1, "quantity": 1 },
+        { "id": 4, "dim1": 4, "dim2": 2, "dim3": 1, "quantity": 1 }
+      ]
+    }
+  ]
+}

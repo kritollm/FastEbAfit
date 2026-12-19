@@ -25,11 +25,13 @@ Ideas and future enhancements under evaluation for **FastEbAfit** (post-`v1.2.0`
   - When at least one item is constrained and the container permits multiple orientations, evaluate only the distinct valid container-up orientations (at most 3 for `UprightOnly` items, at most 6 for `Fixed`), pick the best utilization, and expose the chosen effective container dimensions/orientation on the result.
 - **Explicit non-goal:** Do *not* add a container-level policy that overrides individual item rotation physics — whether an item may lie on its side belongs on the item (`PackingItemSpec` / `WeightedItemSpec`), not the carton.
 
-### 3. Runnable Differential-Test CLI Harness (Bring Your Own Order Data)
-- **Problem:** Teams evaluating a drop-in migration from `CromulentBisgetti.EB_AFIT` want hard evidence on their own real shipment shapes before switching in production.
-- **Proposed design:**
-  - Package the existing reference-parity logic (`ReferenceParityAndComparisonTests`) and strict zero-epsilon geometry validation (`GeometryTestAssertions.AssertStrictBoundsAndZeroOverlap`) into a lightweight runnable CLI tool (e.g., `tools/FastEbAfit.DiffHarness`).
-  - Accept user-supplied order datasets (JSON or CSV) and report side-by-side timing, managed heap allocations, packed count, packed volume, and strict zero-overlap / container-bounds verification for both `CromulentBisgetti.EB_AFIT` and `FastEbAfit`.
+### 3. Runnable Differential-Test CLI Harness (Bring Your Own Order Data) — *Implemented*
+- **Status:** Implemented in [`tools/FastEbAfit.DiffHarness`](tools/FastEbAfit.DiffHarness/README.md) (`IsPackable=false`, zero impact on published NuGet packages) with dedicated tests in `tests/FastEbAfit.DiffHarness.Tests`.
+- **Capabilities:**
+  - Accepts user-supplied JSON and RFC 4180 CSV order datasets (preserving exact input row order and strict decimal round-trip parsing), plus deterministic multi-profile `--fuzz` mode with replayable failure exports.
+  - Runs an independent, xUnit-free exact 28-digit `BigInteger` 3D geometry & bipartite max-flow orientation validator on both `CromulentBisgetti.EB_AFIT` and `FastEbAfit`, alongside `Pack`/`PackCountOnly` and `FastEbAfitAdapter.Run` parity checks.
+  - Reports exact `10⁸⁴` volume comparison, equal-volume layout-diff classification (`ExactLayoutMatch`, `SameItemsDifferentCoords`, `SameVolumeDifferentSelection`), separate exit codes (`0` success, `1` correctness failure, `2` CLI/input error, `3` heuristic volume loss unless `--allow-volume-loss`, `4` internal error), steady-state `--bench` timing/allocations, Markdown stdout, and camelCase JSON reports (`--out`).
+  - Ships ready-to-run samples in `tools/FastEbAfit.DiffHarness/samples/`, including the `14×5×1` equal-neighbor skyline overlap repro.
 
 ### 4. Other Packing Constraints Under Consideration
 - **Stacking / fragile rules:** Per-item `DoNotStackOnTop` (top-layer-only items) or maximum load-bearing weight above an item.

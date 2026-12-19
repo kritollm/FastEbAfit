@@ -224,6 +224,27 @@ _\*Since `v1.2.0`, every emitted bulk container owns an independent `PackedItemP
 
 ---
 
+## Verify on Your Own Orders
+
+Evaluating a migration from `CromulentBisgetti.EB_AFIT`? Run the bundled differential-test CLI (`tools/FastEbAfit.DiffHarness`, not packed into NuGet) on your own JSON or CSV order datasets — or run its built-in deterministic fuzzer:
+
+```bash
+# Reproduce the 14x5x1 skyline overlap in CromulentBisgetti.EB_AFIT (FastEbAfit: 0 overlaps)
+dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
+  --input tools/FastEbAfit.DiffHarness/samples/skyline-overlap-repro.json
+
+# Compare timing, heap allocations, exact 28-digit geometry & layout diffs on your CSV/JSON
+dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
+  --input orders.csv --bench --dump-layout-diffs --out artifacts/report.json
+
+# Run deterministic fuzzing head-to-head
+dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- --fuzz 100 --seed 20261219
+```
+
+See [`tools/FastEbAfit.DiffHarness/README.md`](tools/FastEbAfit.DiffHarness/README.md) for JSON/CSV schemas, CLI options, exit codes, and bundled samples.
+
+---
+
 ## Disclaimers
 
 - **EB-AFIT Algorithm:** `FastEbAfit` is an independent clean-room .NET implementation of the academic EB-AFIT algorithm and is not affiliated with, sponsored by, or endorsed by the Air Force Institute of Technology (AFIT) or the U.S. Air Force.
