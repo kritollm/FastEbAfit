@@ -4,7 +4,7 @@
 
 ## Packages
 
-- **`FastEbAfit`**: Zero-dependency core engine (`FastEbAfitPacker` for single-container packing, `MultiContainerPacker` for multi-container selection with weight limits and rotation constraints). `0 B` managed heap allocation on `Span<T>` APIs.
+- **`FastEbAfit`**: Zero-dependency core engine (`FastEbAfitPacker` for single-container packing, `MultiContainerPacker` for multi-container selection with weight limits and rotation constraints). `0 B` managed heap allocation on warmed scaled-integer `Span<T>` paths (`≤ 6` decimal places).
 - **`FastEbAfit.CromulentBisgetti`**: Unofficial drop-in `IPackingAlgorithm` adapter (`FastEbAfitAlgorithm`, `FastEbAfitAdapter.Run`) for `CromulentBisgetti.ContainerPacking`. Never mutates input `Item` instances.
 
 Install via NuGet:
@@ -16,8 +16,8 @@ Install via NuGet:
 | Use Case | API | Allocation |
 |---|---|---|
 | Single container (ergonomic managed result) | `FastEbAfitPacker.Pack(in PackingContainerSpec, IReadOnlyList<PackingItemSpec>)` -> `PackResult` | Small result lists |
-| Single container hot path with 3D coordinates | `FastEbAfitPacker.Pack(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>, Span<PackedItemPlacement>, [Span<int> packedCountPerInputSpec,] out int writtenPlacements)` -> `FastPackSummary` | **0 B** |
-| Fast fit / utilization sweep across candidate boxes | `FastEbAfitPacker.PackCountOnly(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>)` -> `FastPackSummary` | **0 B** |
+| Single container hot path with 3D coordinates | `FastEbAfitPacker.Pack(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>, Span<PackedItemPlacement>, [Span<int> packedCountPerInputSpec,] out int writtenPlacements)` -> `FastPackSummary` | **0 B** (scaled `≤ 6` dp) |
+| Fast fit / utilization sweep across candidate boxes | `FastEbAfitPacker.PackCountOnly(in PackingContainerSpec, ReadOnlySpan<PackingItemSpec>)` -> `FastPackSummary` | **0 B** (scaled `≤ 6` dp) |
 | Multi-container selection, weight caps, oversize handling | `MultiContainerPacker.Pack(IReadOnlyList<WeightedItemSpec>, IReadOnlyList<ContainerTemplate>, MultiContainerOptions? = null)` -> `MultiContainerPackResult` | Managed result |
 | Drop-in replacement for `CromulentBisgetti.EB_AFIT` | `new FastEbAfitAlgorithm().Run(container, items)` or `FastEbAfitAdapter.Run(container, items)` | Adapter lists only |
 

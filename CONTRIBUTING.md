@@ -26,7 +26,7 @@ dotnet run --project benchmarks/FastEbAfit.Benchmarks -c Release -- --quick
 
 ## Guidelines
 
-1. **Zero-allocation hot paths:** Keep `FastEbAfitPacker.Pack` and `FastEbAfitPacker.PackCountOnly` span overloads allocation-free on managed heaps (`GC.GetAllocatedBytesForCurrentThread() == 0`).
+1. **Zero-allocation hot paths:** Keep `FastEbAfitPacker.Pack` and `FastEbAfitPacker.PackCountOnly` span overloads allocation-free on managed heaps (`GC.GetAllocatedBytesForCurrentThread() == 0`) on warmed scaled-integer paths (`≤ 6` decimal places).
 2. **NativeAOT & trimming:** Maintain `IsAotCompatible` and `EnableTrimAnalyzer` compliance in `FastEbAfit` with zero compiler/analyzer warnings (`TreatWarningsAsErrors` is enabled).
 3. **Domain independence:** Keep `FastEbAfit` strictly domain-free (no carrier, ERP, or store-specific concepts).
 4. **Geometric & differential tests:** Any packing heuristic or pruning change must preserve zero item overlap, strict container bounds, exact unit accounting, and equal-or-better packed volume against reference tests.

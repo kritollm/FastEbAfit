@@ -37,7 +37,7 @@ public static class FastEbAfitAdapter
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(items);
 
-        var sw = Stopwatch.StartNew();
+        long startTimestamp = Stopwatch.GetTimestamp();
 
         int specCount = items.Count;
         PackingItemSpec[]? rentedSpecs = null;
@@ -109,7 +109,7 @@ public static class FastEbAfitAdapter
                 }
             }
 
-            sw.Stop();
+            long elapsedMs = (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
 
             return new AlgorithmPackingResult
             {
@@ -118,7 +118,7 @@ public static class FastEbAfitAdapter
                 IsCompletePack = summary.IsCompletePack,
                 PackedItems = packedItems,
                 UnpackedItems = unpackedItems,
-                PackTimeInMilliseconds = sw.ElapsedMilliseconds,
+                PackTimeInMilliseconds = elapsedMs,
                 PercentContainerVolumePacked = summary.PercentContainerVolumePacked,
                 PercentItemVolumePacked = summary.PercentItemVolumePacked
             };

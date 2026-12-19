@@ -6,7 +6,7 @@
 
 High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, and .NET 10** (NativeAOT & trim compatible).
 
-Up to **100×–100,000× faster** than classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`, with **0 bytes** of managed heap allocation on hot paths and equal-or-better packed volume.
+**17×–48× faster** on small, uniform, and all-unique orders, **~6,000×–38,000× faster** on large multi-SKU shipments, and **~184,000× faster** on homogeneous bulk loads (via `FastEbAfitPacker.Pack` vs. classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`), with **0 bytes** of managed heap allocation on warmed scaled-integer Span hot paths (`≤ 6` decimal places) and equal-or-better packed volume.
 
 ---
 
@@ -21,9 +21,9 @@ Up to **100×–100,000× faster** than classic `decimal`-based `CromulentBisget
 
 ## Key Features
 
-- **0-byte managed allocation hot path:** `FastEbAfitPacker.Pack(...)` and `PackCountOnly(...)` use `stackalloc` + `ArrayPool<T>` integer-indexed `ScrapPad` structures.
-- **Rotation constraints ("This Side Up" & orientation locking):** Per-item `[Flags]` `ItemOrientations` bitmasks (`UprightOnly`, `Fixed`, `All`, `None`, or custom subsets of the 6 orthogonal 3D orientations) across both `FastEbAfitPacker` and `MultiContainerPacker` with 0 B heap allocation on Span APIs.
-- **Scaled integer & `Int128` arithmetic:** Replaces 128-bit `decimal` math in inner packing loops with exact scaled `long`/`Int128` geometry (with exact `decimal` fallback when inputs exceed 6 decimal places).
+- **0-byte managed allocation hot path:** `FastEbAfitPacker.Pack(...)` and `PackCountOnly(...)` use `stackalloc` + `ArrayPool<T>` integer-indexed `ScrapPad` structures (`0 B` observed heap allocation on warmed scaled-integer Span paths up to 6 decimal places).
+- **Rotation constraints ("This Side Up" & orientation locking):** Per-item `[Flags]` `ItemOrientations` bitmasks (`UprightOnly`, `Fixed`, `All`, `None`, or custom subsets of the 6 orthogonal 3D orientations) across both `FastEbAfitPacker` and `MultiContainerPacker` with `0 B` heap allocation on warmed scaled-integer Span APIs (`≤ 6` decimal places).
+- **Scaled `Int32` SoA + SIMD & `Int128` arithmetic:** Replaces 128-bit `decimal` math in inner packing loops with a specialized `Int32` Structure-of-Arrays + AVX2/Vector256 engine (for scaled dimensions `≤ 2,000,000`), an exact `long`/`Int128` scaled engine up to 6 decimal places, and a strict zero-overlap `decimal` fallback beyond 6 decimal places.
 - **`O(N · U)` unique-type grouping:** Collapses duplicate dimensions into unique item types with `ulong` bitmask iteration (`BitOperations.TrailingZeroCount`), plus automatic fallback for `> 64` distinct types.
 - **Analytical & branch-and-bound pruning:**
   - Single-item 6-orientation fast check.
@@ -183,21 +183,43 @@ Use FastEbAfit (namespace FastEbAfit) for 3D bin packing:
 _Run locally via `dotnet run --project benchmarks/FastEbAfit.Benchmarks -c Release -- --quick` (or without `--quick` for full BenchmarkDotNet):_
 
 <!-- BENCHMARK_TABLE_START -->
-### Single-Container (`CromulentBisgetti.EB_AFIT` vs `FastEbAfit`, Release x64, .NET 10)
+### Single-Container (`CromulentBisgetti.EB_AFIT` vs `FastEbAfit` v1.2.0, Release x64, .NET 10)
 
-| Scenario | Reference `EB_AFIT` | `FastEbAfit.Run` (Adapter) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) |
-|---|---:|---:|---:|---:|
-| Uniform 15 (`27×20×12`) | 0.092 ms (7.4 KB) | 0.004 ms (3.2 KB) | 0.0033 ms (**0 B**) | **27.8×** |
-| Mixed 160 (8 item types) | 527.248 ms (281.2 KB) | 1.233 ms (31.5 KB) | 1.2146 ms (**0 B**) | **434.1×** |
-| Bulk 1000 (`19×8×12`) | 2992.622 ms (256.2 KB) | 0.083 ms (195.6 KB) | 0.0497 ms (**0 B**) | **60,213.7×** |
+_Both engines receive steady-state Tier-1 JIT warm-up, input cloning is excluded from `EB_AFIT` timing, and every row produces identical packed count and packed volume:_
+
+| Scenario | Reference `EB_AFIT` | `FastEbAfit.Run` (Adapter) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) | What drives the speedup |
+|---|---:|---:|---:|---:|---|
+| Small order (`5 SKUs`, 8 items) | 0.051 ms (7.0 KB) | 0.004 ms (1.8 KB) | 0.0030 ms (**0 B**) | **17.0×** | Small complete pack |
+| Unique 20 (`20 SKUs × 1`) | 0.336 ms (17.8 KB) | 0.019 ms (4.1 KB) | 0.0173 ms (**0 B**) | **19.4×** | Zero duplicate collapsing — pure `Int32` SoA + SIMD + 0 B |
+| Unique 50 (`50 SKUs × 1`) | 3.047 ms (39.1 KB) | 0.114 ms (10.0 KB) | 0.1089 ms (**0 B**) | **28.0×** | Zero duplicate collapsing — pure `Int32` SoA + SIMD + 0 B |
+| Medium order (`8 SKUs`, 25 items) | 0.340 ms (13.8 KB) | 0.010 ms (5.1 KB) | 0.0079 ms (**0 B**) | **43.0×** | Typical multi-unit e-commerce shipment |
+| Uniform 15 (`27×20×12`) | 0.029 ms (7.0 KB) | 0.001 ms (3.2 KB) | 0.0006 ms (**0 B**) | **47.5×** | Homogeneous analytical grid fast path |
+| Mixed 160 (`8 SKUs`, 160 items) | 550.568 ms (279.4 KB) | 0.100 ms (31.5 KB) | 0.0926 ms (**0 B**) | **5,945.7×** | General 3D EB-AFIT solver (no grid shortcut) |
+| Pallet Mixed 400 (`10 SKUs × 40`) | 5,696.380 ms (449.2 KB) | 0.167 ms (78.4 KB) | 0.1501 ms (**0 B**) | **37,963.2×** | General 3D EB-AFIT solver, large pallet (`5.7 s → 0.15 ms`) |
+| Bulk 1000 (`19×8×12`) | 3,092.434 ms (255.8 KB) | 0.048 ms (195.6 KB) | 0.0168 ms (**0 B**) | **184,073.5×** | Analytical grid + guillotine plan vs. classic `O(N²)` scans over 1,000 expanded items |
+
+### Single-Container Constrained Rotations (`FastEbAfitPacker`, 0-alloc)
+
+| Scenario | `Pack` (0-alloc) | `PackCountOnly` (0-alloc) | Quality (Packed / Vol / Fill%) |
+|---|---:|---:|---|
+| Mixed 160 (`UprightOnly`) | 0.1424 ms (**0 B**) | 0.1310 ms (**0 B**) | 100/160 (146,541, 87.23%) |
+| Mixed 160 (`Fixed`) | 0.0688 ms (**0 B**) | 0.0657 ms (**0 B**) | 107/160 (141,036, 83.95%) |
+| Mixed 160 (Mixed Masks) | 0.1288 ms (**0 B**) | 0.1262 ms (**0 B**) | 97/160 (149,157, 88.78%) |
+| Bulk 1000 (`UprightOnly`) | 0.0015 ms (**0 B**) | 0.0007 ms (**0 B**) | 90/1000 (164,160, 97.71%) |
+| Bulk 1000 (`Fixed`) | 0.0010 ms (**0 B**) | 0.0005 ms (**0 B**) | 75/1000 (136,800, 81.43%) |
 
 ### `MultiContainerPacker` (8 templates, 35 kg max weight)
 
 | Scenario | Median ms | Alloc | Containers |
 |---|---:|---:|---:|
-| Mixed 170 (4 item types, 35 kg) | 0.505 ms | 43.8 KB | 5 |
-| Bulk 1000 (35 kg) | 0.033 ms | 34.8 KB | 14 |
-| Scaling 300 (bulk off, 35 kg) | 0.278 ms | 197.2 KB | 43 |
+| Mixed 170 (4 item types, 35 kg) | 0.215 ms | 26.1 KB | 5 |
+| Bulk 1000 (35 kg) | 0.025 ms | 150.6 KB\* | 14 |
+| Scaling 300 (bulk off, 35 kg) | 0.092 ms | 51.7 KB | 43 |
+| Mixed 170 (`UprightOnly`, 35 kg) | 0.130 ms | 26.0 KB | 4 |
+| Mixed 170 (`Fixed`, 35 kg) | 0.106 ms | 26.1 KB | 5 |
+| Bulk 1000 (`UprightOnly`, 35 kg) | 0.020 ms | 150.6 KB\* | 14 |
+
+_\*Since `v1.2.0`, every emitted bulk container owns an independent `PackedItemPlacement[]` copy (no shared mutable array references across sibling containers), trading ~115 KB of output-array allocation on 14-box bulk orders for strict non-aliasing safety._
 <!-- BENCHMARK_TABLE_END -->
 
 ---
@@ -222,6 +244,9 @@ _Run locally via `dotnet run --project benchmarks/FastEbAfit.Benchmarks -c Relea
   - Parallel implementation, benchmarking & verification (`/swarm`) — **Gemini 4 Hydrogen (High)**
 - **v1.1.0:**
   - Architect, Swarm Conductor & parallel `/swarm` implementation, testing & verification — **Gemini 4 Neon (XHigh)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
+- **v1.2.0:**
+  - Performance architecture & `/swarm /boost` optimization (`Int32` SoA/SIMD engine, `OrientationMath` LUT, grouped `MultiContainerPacker`) — **Gemini 4 Neon (XHigh)** & **Gemini 4 Helium**, directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
+  - Independent read-only correctness, numerical & benchmark audits (`xhigh`) — **GPT-6.3-Astra** & **Claude Fable 5.2**
 
 ---
 

@@ -5,6 +5,27 @@ All notable changes to **FastEbAfit** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-19
+
+### Added
+- **Specialized `Int32` SoA + SIMD + compact skyline engine (`FastEbAfitPacker`):** When scaled dimensions fit within `2,000,000` (covering virtually all real-world millimeter/sub-millimeter shipments), `FastEbAfitPacker` now dispatches to an `Int32` Structure-of-Arrays orientation table with 64-bit bitmask filtering, AVX2/Vector256-accelerated candidate-layer scoring, compact array-backed skyline state, dead-volume branch-and-bound pruning, and an ultra-fast single-spec bypass — delivering **~11×–14× speedup on `Mixed 160`**, **~3× speedup on `Bulk 1000` (`Pack`)**, and strong speedups across constrained-rotation workloads vs. `v1.1.0`, while preserving **0 B observed heap allocation** on warmed scaled-integer Span APIs (`≤ 6` decimal places).
+- **Static `6×64` orientation lookup table (`OrientationMath.VariantSolverMaskLut`):** Replaces per-variant bit-shuffling switches with a single 384-byte static PE data-segment lookup table (exhaustively unit-tested against all 384 variant × mask permutations).
+- **Grouped `MultiContainerPacker` pipeline:** Eliminates flat per-unit `List<UnitMeta>` expansion via pooled `ItemGroup` + `OrigRun` accounting, pre-scored `(UpperCount DESC, TemplateIdx ASC)` template probing, homogeneous single-group weight-capped fast path, and exact complete-pack pruning (`PackCompleteOnly`), delivering **1.7×–3.6× faster multi-container packing** and **38%–74% lower allocations** across mixed and scaling workloads.
+- **Quality-floor, numeric-hardening & concurrency test suites:** Added `QualityFloorAndRegressionTests` (48 single-container + 24 multi-container fixtures + 0 B Span assertions) and `AstraAuditRegressionTests` (30 targeted edge-case, 28-digit precision, extreme-magnitude overflow/underflow, 384-entry LUT, non-aliasing, and multi-threaded `Parallel.For` concurrency tests).
+
+### Fixed
+- **Skyline equal-neighbor coordinate capture (`FastEbAfitPacker`):** Fixed an inherited `v1.0.0`/`v1.1.0` bug in the `Int64` and `decimal` engines where `nodes[pre].CumX += state.CBoxX` was mutated before capturing `coordX`, which could emit overlapping placements on flush equal-neighbor skylines.
+- **Independent per-container `Placements` ownership (`MultiContainerPacker`):** Bulk-cloned containers now each own an independent `PackedItemPlacement[]` copy instead of sharing one array reference across sibling containers (matches identical-tail reuse). Note: for pure `Bulk 1000` workloads with 14 emitted containers, independent array ownership increases total allocations (~151 KB vs. ~35 KB aliased in `v1.1.0`) as an intentional memory-safety trade-off.
+- **Strict weight enforcement at 28-digit precision & high magnitudes (`MultiContainerPacker`):** Eliminated overweight normal containers caused by grouped decimal rounding (`SafeCap`, `ComputeWeightBounds`, downsizing, identical-tail reuse, and winner materialization) or rounded volume underestimation (`ComputeMaxByVol`), using exact `BigInteger` verification whenever scales exceed 12 digits or magnitudes reach `10¹⁵` (zero overhead on ordinary weights).
+- **Strict zero-epsilon `decimal` fallback geometry (`FastEbAfitPacker`):** Added directed upward rounding (`DecimalAddRoundUp`) for skyline coordinates (`CumX`, `CumZ`, `PackedY`, and `LayerInLayer`) with exact `BigInteger` fallback for high scales (`> 12`) and high magnitudes (`≥ 10¹⁵`), plus exact boundary checks in `AnalyzeBoxDecimal`, eliminating 1-ULP overlapping and out-of-bounds placements; aligned search/replay early-stop semantics when tiny volumes round away.
+- **Extreme magnitude overflow & underflow hardening:** Added `Int128` saturating volume/layer-evaluation math, `ComputeVolumeSafe` (smallest × largest first) to avoid intermediate overflow/underflow on representable volumes, widened homogeneous guillotine `c1 + c2` arithmetic for `int.MaxValue` quantities, and overflow-safe saturation across `MultiContainerPacker` (`ti.Volume * 3`, `ComputeStopCount`, `SumLargestVolume`/`SumSmallestVolume`, utilization bounds, and extreme `10²⁸` weights/volumes).
+- **Equal-volume ordering & downsizing pruning (`MultiContainerPacker`):** Preserves deterministic input ordering (including non-adjacent equal-volume interleaving) instead of relying on unstable `List<T>.Sort` (`IntroSort`), and avoids skipping weight-trimmed downsizing candidates in the early utilization guard.
+- **Adapter timing & pool exception safety:** Replaced `Stopwatch.StartNew()` heap allocation with `Stopwatch.GetTimestamp()` in `FastEbAfitAdapter.Run`, and ensured all `ArrayPool<T>.Shared` rentals are exception-safe inside `try`/`finally` blocks.
+
+### Changed
+- **Equal-volume multi-container tie-breaking:** Deterministic input-order grouping replaces `v1.1.0`'s unstable `List<T>.Sort` (`IntroSort` for `> 16` units) on equal-volume items; on mixed-weight identical-dimension inputs this is strictly deterministic and packs higher item counts on early containers.
+- **Engine tie-breaking consistency:** `Int32`, `Int64`, and `decimal` engines consistently prefer higher packed item counts on equal-volume ties.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

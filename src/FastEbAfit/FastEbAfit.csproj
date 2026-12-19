@@ -6,7 +6,7 @@
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>FastEbAfit</PackageId>
-    <Description>High-performance, zero-allocation 3D EB-AFIT single-container and multi-container bin packing engine for .NET. Up to 100x-100,000x faster than classic decimal-based EB-AFIT implementations.</Description>
+    <Description>High-performance, zero-allocation (on warmed scaled-integer Span paths) 3D EB-AFIT single-container and multi-container bin packing engine for .NET. 17x–48x faster on small, uniform, and all-unique orders, ~6,000x–38,000x faster on large multi-SKU shipments, and ~184,000x faster on homogeneous bulk loads vs. classic decimal-based EB-AFIT.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 

@@ -279,7 +279,9 @@ internal static class GeometryTestAssertions
         }
 
         Assert.Equal(totalRequestedUnits, totalPackedUnits + unpackedUnits);
-        Assert.Equal(expectedTotalWeight, packedWeightSum + unpackedWeight);
+        Assert.True(
+            Math.Abs(expectedTotalWeight - (packedWeightSum + unpackedWeight)) <= 0.000000000000000000000001m,
+            $"Total weight conservation mismatch: expected={expectedTotalWeight}, actual={packedWeightSum + unpackedWeight}");
 
         // Collapse remaining (non-unpacked) supply by (Id, Dim1, Dim2, Dim3) -> AllowedOrientations capacities
         var expectedPackedSupplyByKey = new Dictionary<(int Id, decimal D1, decimal D2, decimal D3), Dictionary<ItemOrientations, int>>();
@@ -328,6 +330,34 @@ internal static class GeometryTestAssertions
         var arr = new[] { a, b, c };
         Array.Sort(arr);
         return arr;
+    }
+
+    /// <summary>
+    /// Strict zero-epsilon container bounds and pairwise AABB non-overlap check (catches 1-ULP decimal rounding defects).
+    /// </summary>
+    public static void AssertStrictBoundsAndZeroOverlap(
+        in PackingContainerSpec container,
+        IReadOnlyList<PackedItemPlacement> placements)
+    {
+        for (int i = 0; i < placements.Count; i++)
+        {
+            var p = placements[i];
+            Assert.True(p.CoordX >= 0m, $"Strict CoordX < 0 for item {p.Id}: {p.CoordX}");
+            Assert.True(p.CoordY >= 0m, $"Strict CoordY < 0 for item {p.Id}: {p.CoordY}");
+            Assert.True(p.CoordZ >= 0m, $"Strict CoordZ < 0 for item {p.Id}: {p.CoordZ}");
+            Assert.True(p.CoordX + p.PackDimX <= container.Length, $"Strict X overflow for item {p.Id}: {p.CoordX + p.PackDimX} > {container.Length}");
+            Assert.True(p.CoordY + p.PackDimY <= container.Height, $"Strict Y overflow for item {p.Id}: {p.CoordY + p.PackDimY} > {container.Height}");
+            Assert.True(p.CoordZ + p.PackDimZ <= container.Width, $"Strict Z overflow for item {p.Id}: {p.CoordZ + p.PackDimZ} > {container.Width}");
+
+            for (int j = i + 1; j < placements.Count; j++)
+            {
+                var b = placements[j];
+                bool ox = p.CoordX < b.CoordX + b.PackDimX && b.CoordX < p.CoordX + p.PackDimX;
+                bool oy = p.CoordY < b.CoordY + b.PackDimY && b.CoordY < p.CoordY + p.PackDimY;
+                bool oz = p.CoordZ < b.CoordZ + b.PackDimZ && b.CoordZ < p.CoordZ + p.PackDimZ;
+                Assert.False(ox && oy && oz, $"Strict overlap detected between item {p.Id} and item {b.Id}.");
+            }
+        }
     }
 
     private static void AssertContainerBoundsAndNonOverlap(
