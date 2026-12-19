@@ -306,7 +306,7 @@ internal static class QuickRunner
         }
         System.Threading.Thread.Sleep(150);
 
-        Console.WriteLine("| Scenario | Reference `EB_AFIT` | `FastEbAfit.Run` (Adapter) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) | Quality (Fast / Ref) |");
+        Console.WriteLine("| Scenario | Reference `EB_AFIT` | `FastEbAfitAdapter.Run` (Drop-in) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) | Quality (Fast / Ref) |");
         Console.WriteLine("|---|---:|---:|---:|---:|---|");
 
         MeasureSingle("Small order (5 SKUs, 8 items)", smallBox, smallBoxSpec, smallOrder, smallOrderSpecs, buffer, refIters: 25, fastIters: 200);

@@ -187,7 +187,7 @@ _Run locally via `dotnet run --project benchmarks/FastEbAfit.Benchmarks -c Relea
 
 _Both engines receive steady-state Tier-1 JIT warm-up, input cloning is excluded from `EB_AFIT` timing, and every row produces identical packed count and packed volume:_
 
-| Scenario | Reference `EB_AFIT` | `FastEbAfit.Run` (Adapter) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) | What drives the speedup |
+| Scenario | Reference `EB_AFIT` | `FastEbAfitAdapter.Run` (Drop-in) | `FastEbAfitPacker.Pack` (0-alloc) | Speedup (`Pack` vs Ref) | What drives the speedup |
 |---|---:|---:|---:|---:|---|
 | Small order (`5 SKUs`, 8 items) | 0.051 ms (7.0 KB) | 0.004 ms (1.8 KB) | 0.0030 ms (**0 B**) | **17.0×** | Small complete pack |
 | Unique 20 (`20 SKUs × 1`) | 0.336 ms (17.8 KB) | 0.019 ms (4.1 KB) | 0.0173 ms (**0 B**) | **19.4×** | Zero duplicate collapsing — pure `Int32` SoA + SIMD + 0 B |
