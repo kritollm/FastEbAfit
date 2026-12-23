@@ -114,10 +114,10 @@
     <aside class="panel panel--left">
       <div class="panel__section">
         <div class="section-head">
-          <span>Presets</span>
-          <span id="preset-count" class="muted mono">4</span>
+          <span>Example Orders</span>
+          <span class="precomputed-pill">Pre-computed</span>
         </div>
-        <div id="preset-list" class="preset-list" role="listbox" aria-label="Packing presets"></div>
+        <div id="preset-list" class="preset-list" role="listbox" aria-label="Example orders"></div>
         <p id="preset-desc" class="preset-desc"></p>
       </div>
 
@@ -125,22 +125,35 @@
 
       <div class="panel__section">
         <div class="section-head">
-          <span>Live API Mode</span>
-          <button id="toggle-json-btn" class="link-btn" type="button">Edit JSON</button>
+          <span>Coordinates &amp; Payload</span>
         </div>
-        <label class="field">
-          <span class="field__label">Endpoint</span>
-          <input id="api-url" class="input mono" type="url" value="http://localhost:5080/v1/cartonize" spellcheck="false" />
-        </label>
-        <div class="btn-row">
-          <button id="optimize-btn" class="btn btn--primary" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
-              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
-            </svg>
-            Optimize via Live API
-          </button>
-        </div>
-        <p class="api-note">Zero backend required. Live mode POSTs the request contract above and gracefully falls back if unreachable.</p>
+        <button id="inspect-json-btn" class="btn btn--primary" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
+            <polyline points="16 18 22 12 16 6" />
+            <polyline points="8 6 2 12 8 18" />
+          </svg>
+          Inspect Input / Output JSON
+        </button>
+        <p class="api-note">Pre-computed outputs from the C#/.NET engine—no backend required to explore in 3D.</p>
+
+        <details class="api-details">
+          <summary class="api-details__summary">Connect Local API (Optional)</summary>
+          <div class="api-details__body">
+            <label class="field">
+              <span class="field__label">Endpoint</span>
+              <input id="api-url" class="input mono" type="url" value="http://localhost:5080/v1/cartonize" spellcheck="false" />
+            </label>
+            <div class="btn-row">
+              <button id="optimize-btn" class="btn btn--ghost" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
+                  <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
+                </svg>
+                Optimize via Local API
+              </button>
+            </div>
+            <p class="api-note">Run a compatible FastEbAfit .NET API locally to re-pack edited input JSON live.</p>
+          </div>
+        </details>
       </div>
 
       <div class="panel__divider"></div>
@@ -197,19 +210,25 @@
       </button>
     </div>
 
-    <!-- Right Collapsible JSON Request Drawer -->
-    <aside id="json-drawer" class="drawer hidden" aria-label="Request JSON editor">
+    <!-- Right Collapsible JSON Inspector / Editor Drawer -->
+    <aside id="json-drawer" class="drawer hidden" aria-label="Input and Output JSON inspector">
       <div class="drawer__header">
         <div>
-          <div class="drawer__title">POST /v1/cartonize Payload</div>
-          <div class="drawer__sub">Edit before calling Live API</div>
+          <div class="drawer__title">Order Input &amp; 3D Output JSON</div>
+          <div class="drawer__sub" id="drawer-sub">Exact placements &amp; savings rendered in 3D</div>
         </div>
         <button id="close-json-btn" class="icon-btn" type="button" title="Close drawer">&times;</button>
       </div>
-      <textarea id="json-editor" class="json-editor mono" spellcheck="false"></textarea>
+      <div class="drawer__tabs" role="tablist" aria-label="JSON view">
+        <button id="tab-output-btn" class="drawer__tab drawer__tab--active" type="button" role="tab" aria-selected="true">Output (3D Coords)</button>
+        <button id="tab-input-btn" class="drawer__tab" type="button" role="tab" aria-selected="false">Input (Order &amp; Cartons)</button>
+      </div>
+      <textarea id="json-output" class="json-editor mono" spellcheck="false" readonly></textarea>
+      <textarea id="json-editor" class="json-editor mono hidden" spellcheck="false"></textarea>
       <div class="drawer__footer">
-        <button id="reset-json-btn" class="btn btn--ghost" type="button">Reset to Preset</button>
-        <button id="apply-optimize-btn" class="btn btn--primary" type="button">Send to Live API</button>
+        <button id="copy-json-btn" class="btn btn--ghost" type="button">Copy JSON</button>
+        <button id="reset-json-btn" class="btn btn--ghost hidden" type="button">Reset Input</button>
+        <button id="apply-optimize-btn" class="btn btn--primary hidden" type="button">Send to Local API</button>
       </div>
     </aside>
 

@@ -26,7 +26,6 @@ const els = {
   modePillText: document.getElementById("mode-pill-text"),
   presetList: document.getElementById("preset-list"),
   presetDesc: document.getElementById("preset-desc"),
-  presetCount: document.getElementById("preset-count"),
   apiUrl: document.getElementById("api-url"),
   optimizeBtn: document.getElementById("optimize-btn"),
   playBtn: document.getElementById("play-btn"),
@@ -36,10 +35,15 @@ const els = {
   stepLabel: document.getElementById("step-label"),
   explodeBtn: document.getElementById("explode-btn"),
   resetCamBtn: document.getElementById("reset-cam-btn"),
-  toggleJsonBtn: document.getElementById("toggle-json-btn"),
+  inspectJsonBtn: document.getElementById("inspect-json-btn"),
   jsonDrawer: document.getElementById("json-drawer"),
+  drawerSub: document.getElementById("drawer-sub"),
   closeJsonBtn: document.getElementById("close-json-btn"),
+  tabOutputBtn: document.getElementById("tab-output-btn"),
+  tabInputBtn: document.getElementById("tab-input-btn"),
+  jsonOutput: document.getElementById("json-output"),
   jsonEditor: document.getElementById("json-editor"),
+  copyJsonBtn: document.getElementById("copy-json-btn"),
   resetJsonBtn: document.getElementById("reset-json-btn"),
   applyOptimizeBtn: document.getElementById("apply-optimize-btn")
 };
@@ -205,6 +209,7 @@ function renderPresetList() {
 function selectPreset(preset) {
   state.activePreset = preset;
   els.jsonEditor.value = JSON.stringify(preset.request, null, 2);
+  els.jsonOutput.value = JSON.stringify(preset.response, null, 2);
   setMode("offline", "Offline Preset");
   stopPlayback();
   renderPresetList();
@@ -616,8 +621,10 @@ async function optimizeViaLiveApi() {
       throw new Error("Response missing 'cartons' array");
     }
     stopPlayback();
+    els.jsonOutput.value = JSON.stringify(data, null, 2);
     loadResponse(data, true);
     setMode("live", "Live API");
+    setDrawerTab("output");
     showToast(`Live pack complete in ${formatTime(data.elapsedMicroseconds)}.`, "ok");
   } catch (err) {
     setMode("fallback", "Offline Fallback");
@@ -629,6 +636,21 @@ async function optimizeViaLiveApi() {
     els.optimizeBtn.disabled = false;
     els.applyOptimizeBtn.disabled = false;
   }
+}
+
+function setDrawerTab(tab) {
+  const isOutput = tab === "output";
+  els.tabOutputBtn.classList.toggle("drawer__tab--active", isOutput);
+  els.tabInputBtn.classList.toggle("drawer__tab--active", !isOutput);
+  els.tabOutputBtn.setAttribute("aria-selected", String(isOutput));
+  els.tabInputBtn.setAttribute("aria-selected", String(!isOutput));
+  els.jsonOutput.classList.toggle("hidden", !isOutput);
+  els.jsonEditor.classList.toggle("hidden", isOutput);
+  els.resetJsonBtn.classList.toggle("hidden", isOutput);
+  els.applyOptimizeBtn.classList.toggle("hidden", isOutput);
+  els.drawerSub.textContent = isOutput
+    ? "Exact placements & savings rendered in 3D"
+    : "Order items, carton catalog & cost model (editable)";
 }
 
 function wireEvents() {
@@ -645,15 +667,28 @@ function wireEvents() {
     applyStepVisibility();
   });
 
-  els.toggleJsonBtn.addEventListener("click", () => {
+  els.inspectJsonBtn.addEventListener("click", () => {
+    const opening = els.jsonDrawer.classList.contains("hidden");
     els.jsonDrawer.classList.toggle("hidden");
+    if (opening) setDrawerTab("output");
   });
+  els.tabOutputBtn.addEventListener("click", () => setDrawerTab("output"));
+  els.tabInputBtn.addEventListener("click", () => setDrawerTab("input"));
   els.closeJsonBtn.addEventListener("click", () => {
     els.jsonDrawer.classList.add("hidden");
   });
+  els.copyJsonBtn.addEventListener("click", async () => {
+    const text = els.jsonOutput.classList.contains("hidden") ? els.jsonEditor.value : els.jsonOutput.value;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Copied JSON to clipboard.", "ok", 2000);
+    } catch {
+      showToast("Clipboard unavailable — select and copy manually.", "warn", 2600);
+    }
+  });
   els.resetJsonBtn.addEventListener("click", () => {
     els.jsonEditor.value = JSON.stringify(state.activePreset.request, null, 2);
-    showToast("Reset JSON editor to active preset.", "info", 2200);
+    showToast("Reset input JSON to active example.", "info", 2200);
   });
 
   els.canvas.addEventListener("pointermove", (e) => {
@@ -793,6 +828,7 @@ function initThree() {
 async function bootstrap() {
   renderPresetList();
   els.jsonEditor.value = JSON.stringify(state.activePreset.request, null, 2);
+  els.jsonOutput.value = JSON.stringify(state.activePreset.response, null, 2);
   updateKpis(state.activePreset.response);
   wireEvents();
 
