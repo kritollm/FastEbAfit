@@ -5,6 +5,27 @@ All notable changes to **FastEbAfit** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- **Weight-aware & dominant-resource multi-container ordering (`MultiContainerOrderingStrategy`):** Added opt-in `MultiContainerOptions.OrderingStrategy` with four strategies:
+  - `VolumeThenInputOrder` (`0`, default) — preserves the exact unchanged `v1.2.0` path (bit-for-bit identical output, 0% overhead).
+  - `VolumeThenWeightDescending` (`1`) — sorts groups by volume descending, weight descending, and input order ascending so lighter items stay available as weight fillers (hits the theoretical 10-box / 100% weight utilization lower bound on `SameDims_DiffWeights`).
+  - `DominantResourceDescending` (`2`) — 2D vector bin-packing score `max(volume / refVolume, weight / refWeight)` descending using exact `10⁸⁴` `BigInteger` rational arithmetic (immune to precision loss and `< 1e-28` underflow), falling back to `VolumeThenWeightDescending` when unweighted.
+  - `AutoBest` (`3`) — evaluates distinct candidate orderings on weight-constrained multi-container orders (skipping duplicates and extra passes when unweighted or single-container packing succeeds) and selects the best result by success, fewest unpacked items, fewest containers, and lowest total shipping container volume.
+  - Invalid enum values are rejected with zero-allocation `(uint)` bounds validation (`ArgumentOutOfRangeException`).
+- **Opt-in container orientation (`PackingContainerSpec` & `ContainerTemplate`):**
+  - Added `AllowedOrientations` (default `ItemOrientations.Fixed`) to `PackingContainerSpec` (56 B) and `ContainerTemplate`, allowing closed shipping cartons to rotate into `All` or custom orientation subsets while keeping pallets/open totes `Fixed`.
+  - Zero-cost default path: when `AllowedOrientations` is `Fixed` (or all items allow `ItemOrientations.All`), `FastEbAfitPacker` executes the unchanged fast path with 0% overhead and **0 B heap allocation** on warmed scaled-integer `Span<T>` paths.
+  - Distinct container-up orientation pruning: evaluates at most 3 orientations for yaw-symmetric/`UprightOnly` items and at most 6 for asymmetric/`Fixed` items, using a Phase A count-only sweep (`writePlacements: false`) followed by a single Phase B materialization pass directly into caller spans, with exact `10⁸⁴` `BigInteger` volume tie-breaking on high-scale/large decimal ties.
+  - Weight-aware rotatable template evaluation in `MultiContainerPacker` evaluates each distinct valid container orientation independently under weight limits.
+  - Exposed effective orientation and dimensions via `PackingContainerSpec.GetEffectiveDimensions`, `FastPackSummary.ContainerOrientation` (96 B, zero extra struct bytes), `PackResult` (`ContainerOrientation`, `EffectiveContainerLength`, `EffectiveContainerWidth`, `EffectiveContainerHeight`), and `PackedContainer` (`ContainerOrientation`, effective `Length`, `Width`, `Height` matching `Placements`).
+- **100% `v1.2.0` binary & source backward compatibility:** Preserved exact `v1.0.0`–`v1.2.0` constructors, `Deconstruct` overloads, and struct sizes (`Unsafe.SizeOf<PackingContainerSpec>() == 56 B`, `Unsafe.SizeOf<FastPackSummary>() == 96 B`) using XOR-encoded padding bytes so zero-initialized `default`/`initobj` structs decode to `ItemOrientations.Fixed` (while explicit `ItemOrientations.None` still packs 0 items), plus `[JsonConstructor]` attributes for `System.Text.Json` round-trips on `PackResult`, `ContainerTemplate`, and `PackedContainer`.
+- **Test suites:** Added `MultiContainerOrderingTests`, `ContainerOrientationTests`, and `AdversarialV13BreakTests` covering ordering strategies, exact `10⁸⁴` rational scoring, opt-in container orientations, 0 B Span allocations, zero-init/`initobj` & JSON round-trips, and `v1.2.0` ABI compatibility.
+
+### Changed
+- **Documentation:** Updated `ROADMAP.md` §1 and §2 to mark both features as implemented and corrected §3's bundled sample description from the old 1,871-case claim to the 720-case deterministic synthetic FEFCO/EU carton corpus (`anonymized-ecommerce-orders.json`).
+
 ## [1.2.0] - 2026-12-19
 
 ### Added
