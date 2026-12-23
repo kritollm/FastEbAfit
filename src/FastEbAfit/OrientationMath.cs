@@ -265,4 +265,183 @@ internal static class OrientationMath
         int v = (uint)(variant - 1) <= 5u ? (variant - 1) : 5;
         return Unsafe.Add(ref MemoryMarshal.GetReference(VariantSolverMaskLut), (v << 6) | m);
     }
+
+    /// <summary>
+    /// Maps canonical container dimensions (<paramref name="length"/> = Dim1, <paramref name="width"/> = Dim2,
+    /// <paramref name="height"/> = Dim3) into effective world-frame dimensions for the chosen single orientation flag.
+    /// Falls back to canonical dimensions for <see cref="ItemOrientations.Fixed"/>, <see cref="ItemOrientations.None"/>, or unrecognized flags.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void GetEffectiveContainerDimensions(
+        decimal length,
+        decimal width,
+        decimal height,
+        ItemOrientations singleOrientation,
+        out decimal effL,
+        out decimal effW,
+        out decimal effH)
+    {
+        switch (singleOrientation & ItemOrientations.All)
+        {
+            case ItemOrientations.Dim2X_Dim1Z_Dim3Y:
+                effL = width; effW = length; effH = height; return;
+            case ItemOrientations.Dim1X_Dim3Z_Dim2Y:
+                effL = length; effW = height; effH = width; return;
+            case ItemOrientations.Dim3X_Dim1Z_Dim2Y:
+                effL = height; effW = length; effH = width; return;
+            case ItemOrientations.Dim2X_Dim3Z_Dim1Y:
+                effL = width; effW = height; effH = length; return;
+            case ItemOrientations.Dim3X_Dim2Z_Dim1Y:
+                effL = height; effW = width; effH = length; return;
+            default:
+                effL = length; effW = width; effH = height; return;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> iff an item's allowed orientation mask is symmetric under a 90-degree
+    /// horizontal yaw rotation (bits (0,1), (2,3), and (4,5) are paired identically).
+    /// True for <see cref="ItemOrientations.All"/>, <see cref="ItemOrientations.UprightOnly"/>, and <see cref="ItemOrientations.None"/>;
+    /// false for <see cref="ItemOrientations.Fixed"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsHorizontalYawSymmetric(ItemOrientations mask)
+    {
+        int m = (byte)(mask & ItemOrientations.All);
+        return ((m & 0b01_01_01) << 1) == (m & 0b10_10_10);
+    }
+
+    /// <summary>
+    /// Populates <paramref name="destination"/> (length &gt;= 6 recommended) with the canonical distinct single container
+    /// orientation flags permitted by <paramref name="containerAllowed"/>.
+    /// When <paramref name="allItemsYawSymmetric"/> is <see langword="true"/>, deduplicates by
+    /// (<c>effH</c>, <c>min(effL, effW)</c>, <c>max(effL, effW)</c>) yielding at most 3 orientations;
+    /// otherwise deduplicates by (<c>effL</c>, <c>effW</c>, <c>effH</c>) yielding at most 6 orientations.
+    /// </summary>
+    public static int GetDistinctContainerOrientations(
+        decimal length,
+        decimal width,
+        decimal height,
+        ItemOrientations containerAllowed,
+        bool allItemsYawSymmetric,
+        Span<ItemOrientations> destination)
+    {
+        ItemOrientations mask = containerAllowed & ItemOrientations.All;
+        if (mask == ItemOrientations.None)
+        {
+            return 0;
+        }
+
+        ReadOnlySpan<ItemOrientations> canonical =
+        [
+            ItemOrientations.Dim1X_Dim2Z_Dim3Y,
+            ItemOrientations.Dim2X_Dim1Z_Dim3Y,
+            ItemOrientations.Dim1X_Dim3Z_Dim2Y,
+            ItemOrientations.Dim3X_Dim1Z_Dim2Y,
+            ItemOrientations.Dim2X_Dim3Z_Dim1Y,
+            ItemOrientations.Dim3X_Dim2Z_Dim1Y
+        ];
+
+        Span<decimal> seenA = stackalloc decimal[6];
+        Span<decimal> seenB = stackalloc decimal[6];
+        Span<decimal> seenC = stackalloc decimal[6];
+        int count = 0;
+
+        for (int i = 0; i < canonical.Length; i++)
+        {
+            ItemOrientations flag = canonical[i];
+            if ((mask & flag) == 0)
+            {
+                continue;
+            }
+
+            GetEffectiveContainerDimensions(length, width, height, flag, out decimal effL, out decimal effW, out decimal effH);
+
+            decimal ka, kb, kc;
+            if (allItemsYawSymmetric)
+            {
+                ka = effH;
+                if (effL <= effW)
+                {
+                    kb = effL;
+                    kc = effW;
+                }
+                else
+                {
+                    kb = effW;
+                    kc = effL;
+                }
+            }
+            else
+            {
+                ka = effL;
+                kb = effW;
+                kc = effH;
+            }
+
+            bool dup = false;
+            for (int j = 0; j < count; j++)
+            {
+                if (seenA[j] == ka && seenB[j] == kb && seenC[j] == kc)
+                {
+                    dup = true;
+                    break;
+                }
+            }
+
+            if (!dup)
+            {
+                seenA[count] = ka;
+                seenB[count] = kb;
+                seenC[count] = kc;
+                destination[count] = flag;
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if an item with dimensions (<paramref name="d1"/>, <paramref name="d2"/>, <paramref name="d3"/>)
+    /// and allowed mask <paramref name="itemAllowed"/> fits inside a container of canonical dimensions
+    /// (<paramref name="contL"/>, <paramref name="contW"/>, <paramref name="contH"/>) in at least one orientation permitted by
+    /// <paramref name="contAllowed"/>.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool FitsContainerWithOrientation(
+        decimal d1,
+        decimal d2,
+        decimal d3,
+        ItemOrientations itemAllowed,
+        decimal contL,
+        decimal contW,
+        decimal contH,
+        ItemOrientations contAllowed)
+    {
+        ItemOrientations cMask = contAllowed & ItemOrientations.All;
+        if (cMask == ItemOrientations.None)
+        {
+            return false;
+        }
+
+        ItemOrientations iMask = itemAllowed & ItemOrientations.All;
+        if (iMask == ItemOrientations.None)
+        {
+            return false;
+        }
+
+        if (cMask == ItemOrientations.Fixed)
+        {
+            return FitsContainer(d1, d2, d3, iMask, contL, contW, contH);
+        }
+
+        if ((cMask & ItemOrientations.Dim1X_Dim2Z_Dim3Y) != 0 && FitsContainer(d1, d2, d3, iMask, contL, contW, contH)) return true;
+        if ((cMask & ItemOrientations.Dim2X_Dim1Z_Dim3Y) != 0 && FitsContainer(d1, d2, d3, iMask, contW, contL, contH)) return true;
+        if ((cMask & ItemOrientations.Dim1X_Dim3Z_Dim2Y) != 0 && FitsContainer(d1, d2, d3, iMask, contL, contH, contW)) return true;
+        if ((cMask & ItemOrientations.Dim3X_Dim1Z_Dim2Y) != 0 && FitsContainer(d1, d2, d3, iMask, contH, contL, contW)) return true;
+        if ((cMask & ItemOrientations.Dim2X_Dim3Z_Dim1Y) != 0 && FitsContainer(d1, d2, d3, iMask, contW, contH, contL)) return true;
+        if ((cMask & ItemOrientations.Dim3X_Dim2Z_Dim1Y) != 0 && FitsContainer(d1, d2, d3, iMask, contH, contW, contL)) return true;
+        return false;
+    }
 }
