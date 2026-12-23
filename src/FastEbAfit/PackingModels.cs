@@ -55,14 +55,130 @@ public enum ItemOrientations : byte
 }
 
 /// <summary>
-/// Container specification with dimensions in consistent length units (for example, centimeters).
+/// Container specification with dimensions in consistent length units (for example, centimeters)
+/// and optional container orientation constraints.
 /// Note: in EB-AFIT 3D coordinates, X maps to <see cref="Length"/>, Y maps to <see cref="Height"/>, and Z maps to <see cref="Width"/>.
 /// </summary>
-/// <param name="Id">Caller-supplied container identifier.</param>
-/// <param name="Length">Container length along the X axis.</param>
-/// <param name="Width">Container width along the Z axis.</param>
-/// <param name="Height">Container height along the Y axis.</param>
-public readonly record struct PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height);
+public readonly record struct PackingContainerSpec
+{
+    /// <summary>Caller-supplied container identifier.</summary>
+    public int Id { get; init; }
+
+    /// <summary>Container length along the X axis in the canonical <see cref="ItemOrientations.Fixed"/> orientation.</summary>
+    public decimal Length { get; init; }
+
+    /// <summary>Container width along the Z axis in the canonical <see cref="ItemOrientations.Fixed"/> orientation.</summary>
+    public decimal Width { get; init; }
+
+    /// <summary>Container height along the Y axis in the canonical <see cref="ItemOrientations.Fixed"/> orientation.</summary>
+    public decimal Height { get; init; }
+
+    /// <summary>Permitted 3D orientations for this container (default: <see cref="ItemOrientations.Fixed"/>).</summary>
+    public ItemOrientations AllowedOrientations { get; init; }
+
+    /// <summary>
+    /// Initializes an empty container specification with <see cref="AllowedOrientations"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
+    /// </summary>
+    public PackingContainerSpec()
+    {
+        AllowedOrientations = ItemOrientations.Fixed;
+    }
+
+    /// <summary>
+    /// Initializes a container specification locked to its canonical <see cref="ItemOrientations.Fixed"/> orientation.
+    /// </summary>
+    /// <param name="Id">Caller-supplied container identifier.</param>
+    /// <param name="Length">Container length along the X axis.</param>
+    /// <param name="Width">Container width along the Z axis.</param>
+    /// <param name="Height">Container height along the Y axis.</param>
+    public PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height)
+        : this(Id, Length, Width, Height, ItemOrientations.Fixed)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a container specification with explicit allowed orientations.
+    /// </summary>
+    /// <param name="Id">Caller-supplied container identifier.</param>
+    /// <param name="Length">Container length along the X axis in the canonical orientation.</param>
+    /// <param name="Width">Container width along the Z axis in the canonical orientation.</param>
+    /// <param name="Height">Container height along the Y axis in the canonical orientation.</param>
+    /// <param name="AllowedOrientations">Permitted 3D orientations for this container.</param>
+    public PackingContainerSpec(
+        int Id,
+        decimal Length,
+        decimal Width,
+        decimal Height,
+        ItemOrientations AllowedOrientations)
+    {
+        this.Id = Id;
+        this.Length = Length;
+        this.Width = Width;
+        this.Height = Height;
+        this.AllowedOrientations = AllowedOrientations;
+    }
+
+    /// <summary>
+    /// Deconstructs this specification into its four v1.0.0–v1.2.0 components.
+    /// </summary>
+    /// <param name="Id">Caller-supplied container identifier.</param>
+    /// <param name="Length">Container length along the X axis.</param>
+    /// <param name="Width">Container width along the Z axis.</param>
+    /// <param name="Height">Container height along the Y axis.</param>
+    public void Deconstruct(out int Id, out decimal Length, out decimal Width, out decimal Height)
+    {
+        Id = this.Id;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+    }
+
+    /// <summary>
+    /// Deconstructs this specification into all five components, including <paramref name="AllowedOrientations"/>.
+    /// </summary>
+    /// <param name="Id">Caller-supplied container identifier.</param>
+    /// <param name="Length">Container length along the X axis.</param>
+    /// <param name="Width">Container width along the Z axis.</param>
+    /// <param name="Height">Container height along the Y axis.</param>
+    /// <param name="AllowedOrientations">Permitted 3D orientations for this container.</param>
+    public void Deconstruct(
+        out int Id,
+        out decimal Length,
+        out decimal Width,
+        out decimal Height,
+        out ItemOrientations AllowedOrientations)
+    {
+        Id = this.Id;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+        AllowedOrientations = this.AllowedOrientations;
+    }
+
+    /// <summary>
+    /// Maps this container's canonical dimensions (<see cref="Length"/>, <see cref="Width"/>, <see cref="Height"/>)
+    /// into effective world-frame dimensions for a single chosen <see cref="ItemOrientations"/> flag.
+    /// </summary>
+    /// <param name="orientation">Single chosen container orientation flag.</param>
+    /// <param name="effectiveLength">Effective container length along the X axis.</param>
+    /// <param name="effectiveWidth">Effective container width along the Z axis.</param>
+    /// <param name="effectiveHeight">Effective container height along the Y (vertical) axis.</param>
+    public void GetEffectiveDimensions(
+        ItemOrientations orientation,
+        out decimal effectiveLength,
+        out decimal effectiveWidth,
+        out decimal effectiveHeight)
+    {
+        OrientationMath.GetEffectiveContainerDimensions(
+            Length,
+            Width,
+            Height,
+            orientation,
+            out effectiveLength,
+            out effectiveWidth,
+            out effectiveHeight);
+    }
+}
 
 /// <summary>
 /// Item specification with dimensions in consistent length units (for example, centimeters)
@@ -205,33 +321,239 @@ public readonly record struct PackedItemPlacement(
 /// <summary>
 /// Summary metrics from a fast EB-AFIT packing run without heap allocation.
 /// </summary>
-/// <param name="IsCompletePack">True if every positive-quantity item was packed.</param>
-/// <param name="TotalItemCount">Total number of requested positive-quantity units.</param>
-/// <param name="PackedCount">Number of units successfully packed.</param>
-/// <param name="UnpackedCount">Number of units that could not fit.</param>
-/// <param name="PackedVolume">Total volume of packed units.</param>
-/// <param name="ContainerVolume">Total volume of the container.</param>
-/// <param name="TotalItemVolume">Total volume of all requested units.</param>
-/// <param name="PercentContainerVolumePacked">Percentage of container volume occupied (0..100).</param>
-/// <param name="PercentItemVolumePacked">Percentage of requested item volume packed (0..100).</param>
-public readonly record struct FastPackSummary(
-    bool IsCompletePack,
-    int TotalItemCount,
-    int PackedCount,
-    int UnpackedCount,
-    decimal PackedVolume,
-    decimal ContainerVolume,
-    decimal TotalItemVolume,
-    decimal PercentContainerVolumePacked,
-    decimal PercentItemVolumePacked);
+public readonly record struct FastPackSummary
+{
+    /// <summary>True if every positive-quantity item was packed.</summary>
+    public bool IsCompletePack { get; init; }
+
+    /// <summary>Chosen single container orientation flag (default: <see cref="ItemOrientations.Fixed"/>).</summary>
+    /// <remarks>Placed adjacent to <see cref="IsCompletePack"/> so it occupies existing struct padding with 0 extra bytes.</remarks>
+    public ItemOrientations ContainerOrientation { get; init; }
+
+    /// <summary>Total number of requested positive-quantity units.</summary>
+    public int TotalItemCount { get; init; }
+
+    /// <summary>Number of units successfully packed.</summary>
+    public int PackedCount { get; init; }
+
+    /// <summary>Number of units that could not fit.</summary>
+    public int UnpackedCount { get; init; }
+
+    /// <summary>Total volume of packed units.</summary>
+    public decimal PackedVolume { get; init; }
+
+    /// <summary>Total volume of the container.</summary>
+    public decimal ContainerVolume { get; init; }
+
+    /// <summary>Total volume of all requested units.</summary>
+    public decimal TotalItemVolume { get; init; }
+
+    /// <summary>Percentage of container volume occupied (0..100).</summary>
+    public decimal PercentContainerVolumePacked { get; init; }
+
+    /// <summary>Percentage of requested item volume packed (0..100).</summary>
+    public decimal PercentItemVolumePacked { get; init; }
+
+    /// <summary>
+    /// Initializes an empty packing summary with <see cref="ContainerOrientation"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
+    /// </summary>
+    public FastPackSummary()
+    {
+        ContainerOrientation = ItemOrientations.Fixed;
+    }
+
+    /// <summary>
+    /// Initializes a packing summary with <see cref="ContainerOrientation"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
+    /// </summary>
+    public FastPackSummary(
+        bool IsCompletePack,
+        int TotalItemCount,
+        int PackedCount,
+        int UnpackedCount,
+        decimal PackedVolume,
+        decimal ContainerVolume,
+        decimal TotalItemVolume,
+        decimal PercentContainerVolumePacked,
+        decimal PercentItemVolumePacked)
+        : this(
+            IsCompletePack,
+            TotalItemCount,
+            PackedCount,
+            UnpackedCount,
+            PackedVolume,
+            ContainerVolume,
+            TotalItemVolume,
+            PercentContainerVolumePacked,
+            PercentItemVolumePacked,
+            ItemOrientations.Fixed)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a packing summary with an explicit <paramref name="ContainerOrientation"/>.
+    /// </summary>
+    public FastPackSummary(
+        bool IsCompletePack,
+        int TotalItemCount,
+        int PackedCount,
+        int UnpackedCount,
+        decimal PackedVolume,
+        decimal ContainerVolume,
+        decimal TotalItemVolume,
+        decimal PercentContainerVolumePacked,
+        decimal PercentItemVolumePacked,
+        ItemOrientations ContainerOrientation)
+    {
+        this.IsCompletePack = IsCompletePack;
+        this.TotalItemCount = TotalItemCount;
+        this.PackedCount = PackedCount;
+        this.UnpackedCount = UnpackedCount;
+        this.PackedVolume = PackedVolume;
+        this.ContainerVolume = ContainerVolume;
+        this.TotalItemVolume = TotalItemVolume;
+        this.PercentContainerVolumePacked = PercentContainerVolumePacked;
+        this.PercentItemVolumePacked = PercentItemVolumePacked;
+        this.ContainerOrientation = ContainerOrientation;
+    }
+
+    /// <summary>
+    /// Deconstructs this summary into its nine v1.0.0–v1.2.0 components.
+    /// </summary>
+    public void Deconstruct(
+        out bool IsCompletePack,
+        out int TotalItemCount,
+        out int PackedCount,
+        out int UnpackedCount,
+        out decimal PackedVolume,
+        out decimal ContainerVolume,
+        out decimal TotalItemVolume,
+        out decimal PercentContainerVolumePacked,
+        out decimal PercentItemVolumePacked)
+    {
+        IsCompletePack = this.IsCompletePack;
+        TotalItemCount = this.TotalItemCount;
+        PackedCount = this.PackedCount;
+        UnpackedCount = this.UnpackedCount;
+        PackedVolume = this.PackedVolume;
+        ContainerVolume = this.ContainerVolume;
+        TotalItemVolume = this.TotalItemVolume;
+        PercentContainerVolumePacked = this.PercentContainerVolumePacked;
+        PercentItemVolumePacked = this.PercentItemVolumePacked;
+    }
+
+    /// <summary>
+    /// Deconstructs this summary into all ten components, including <paramref name="ContainerOrientation"/>.
+    /// </summary>
+    public void Deconstruct(
+        out bool IsCompletePack,
+        out int TotalItemCount,
+        out int PackedCount,
+        out int UnpackedCount,
+        out decimal PackedVolume,
+        out decimal ContainerVolume,
+        out decimal TotalItemVolume,
+        out decimal PercentContainerVolumePacked,
+        out decimal PercentItemVolumePacked,
+        out ItemOrientations ContainerOrientation)
+    {
+        IsCompletePack = this.IsCompletePack;
+        TotalItemCount = this.TotalItemCount;
+        PackedCount = this.PackedCount;
+        UnpackedCount = this.UnpackedCount;
+        PackedVolume = this.PackedVolume;
+        ContainerVolume = this.ContainerVolume;
+        TotalItemVolume = this.TotalItemVolume;
+        PercentContainerVolumePacked = this.PercentContainerVolumePacked;
+        PercentItemVolumePacked = this.PercentItemVolumePacked;
+        ContainerOrientation = this.ContainerOrientation;
+    }
+}
 
 /// <summary>
 /// Managed result returned by the convenience <see cref="FastEbAfitPacker.Pack(in PackingContainerSpec, IReadOnlyList{PackingItemSpec})"/> overload.
 /// </summary>
-/// <param name="Summary">Aggregate metrics for the packing run.</param>
-/// <param name="PackedItems">Placed items with 3D coordinates and orientations.</param>
-/// <param name="UnpackedItems">Remaining unpacked item units (expanded to unit quantity).</param>
-public sealed record PackResult(
-    FastPackSummary Summary,
-    IReadOnlyList<PackedItemPlacement> PackedItems,
-    IReadOnlyList<PackingItemSpec> UnpackedItems);
+public sealed record PackResult
+{
+    /// <summary>Aggregate metrics for the packing run.</summary>
+    public FastPackSummary Summary { get; init; }
+
+    /// <summary>Placed items with 3D coordinates and orientations.</summary>
+    public IReadOnlyList<PackedItemPlacement> PackedItems { get; init; }
+
+    /// <summary>Remaining unpacked item units (expanded to unit quantity).</summary>
+    public IReadOnlyList<PackingItemSpec> UnpackedItems { get; init; }
+
+    /// <summary>Chosen single container orientation flag from <see cref="Summary"/>.</summary>
+    public ItemOrientations ContainerOrientation => Summary.ContainerOrientation;
+
+    /// <summary>Effective container length along the X axis for the chosen <see cref="ContainerOrientation"/>.</summary>
+    public decimal EffectiveContainerLength { get; init; }
+
+    /// <summary>Effective container width along the Z axis for the chosen <see cref="ContainerOrientation"/>.</summary>
+    public decimal EffectiveContainerWidth { get; init; }
+
+    /// <summary>Effective container height along the Y (vertical) axis for the chosen <see cref="ContainerOrientation"/>.</summary>
+    public decimal EffectiveContainerHeight { get; init; }
+
+    /// <summary>
+    /// Initializes a packing result using the v1.0.0–v1.2.0 three-argument signature.
+    /// </summary>
+    public PackResult(
+        FastPackSummary Summary,
+        IReadOnlyList<PackedItemPlacement> PackedItems,
+        IReadOnlyList<PackingItemSpec> UnpackedItems)
+        : this(Summary, PackedItems, UnpackedItems, 0m, 0m, 0m)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a packing result with explicit effective container dimensions.
+    /// </summary>
+    public PackResult(
+        FastPackSummary Summary,
+        IReadOnlyList<PackedItemPlacement> PackedItems,
+        IReadOnlyList<PackingItemSpec> UnpackedItems,
+        decimal EffectiveContainerLength,
+        decimal EffectiveContainerWidth,
+        decimal EffectiveContainerHeight)
+    {
+        this.Summary = Summary;
+        this.PackedItems = PackedItems;
+        this.UnpackedItems = UnpackedItems;
+        this.EffectiveContainerLength = EffectiveContainerLength;
+        this.EffectiveContainerWidth = EffectiveContainerWidth;
+        this.EffectiveContainerHeight = EffectiveContainerHeight;
+    }
+
+    /// <summary>
+    /// Deconstructs this result into its three v1.0.0–v1.2.0 components.
+    /// </summary>
+    public void Deconstruct(
+        out FastPackSummary Summary,
+        out IReadOnlyList<PackedItemPlacement> PackedItems,
+        out IReadOnlyList<PackingItemSpec> UnpackedItems)
+    {
+        Summary = this.Summary;
+        PackedItems = this.PackedItems;
+        UnpackedItems = this.UnpackedItems;
+    }
+
+    /// <summary>
+    /// Deconstructs this result into all six components, including the effective container dimensions.
+    /// </summary>
+    public void Deconstruct(
+        out FastPackSummary Summary,
+        out IReadOnlyList<PackedItemPlacement> PackedItems,
+        out IReadOnlyList<PackingItemSpec> UnpackedItems,
+        out decimal EffectiveContainerLength,
+        out decimal EffectiveContainerWidth,
+        out decimal EffectiveContainerHeight)
+    {
+        Summary = this.Summary;
+        PackedItems = this.PackedItems;
+        UnpackedItems = this.UnpackedItems;
+        EffectiveContainerLength = this.EffectiveContainerLength;
+        EffectiveContainerWidth = this.EffectiveContainerWidth;
+        EffectiveContainerHeight = this.EffectiveContainerHeight;
+    }
+}

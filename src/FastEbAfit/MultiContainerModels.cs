@@ -7,19 +7,117 @@ namespace FastEbAfit;
 /// <summary>
 /// Container template definition for multi-container packing.
 /// </summary>
-/// <param name="Id">Caller-supplied template identifier.</param>
-/// <param name="Name">Human-readable template name.</param>
-/// <param name="Length">Container length (in consistent length units, e.g., cm).</param>
-/// <param name="Width">Container width.</param>
-/// <param name="Height">Container height.</param>
-/// <param name="MaxWeight">Optional maximum weight capacity for this template.</param>
-public sealed record ContainerTemplate(
-    int Id,
-    string Name,
-    decimal Length,
-    decimal Width,
-    decimal Height,
-    decimal? MaxWeight = null);
+public sealed record ContainerTemplate
+{
+    /// <summary>Caller-supplied template identifier.</summary>
+    public int Id { get; init; }
+
+    /// <summary>Human-readable template name.</summary>
+    public string Name { get; init; }
+
+    /// <summary>Container length (in consistent length units, e.g., cm) in the canonical orientation.</summary>
+    public decimal Length { get; init; }
+
+    /// <summary>Container width in the canonical orientation.</summary>
+    public decimal Width { get; init; }
+
+    /// <summary>Container height in the canonical orientation.</summary>
+    public decimal Height { get; init; }
+
+    /// <summary>Optional maximum weight capacity for this template.</summary>
+    public decimal? MaxWeight { get; init; }
+
+    /// <summary>Permitted 3D orientations for this container template (default: <see cref="ItemOrientations.Fixed"/>).</summary>
+    public ItemOrientations AllowedOrientations { get; init; }
+
+    /// <summary>
+    /// Initializes a container template locked to its canonical <see cref="ItemOrientations.Fixed"/> orientation.
+    /// </summary>
+    /// <param name="Id">Caller-supplied template identifier.</param>
+    /// <param name="Name">Human-readable template name.</param>
+    /// <param name="Length">Container length.</param>
+    /// <param name="Width">Container width.</param>
+    /// <param name="Height">Container height.</param>
+    /// <param name="MaxWeight">Optional maximum weight capacity for this template.</param>
+    public ContainerTemplate(
+        int Id,
+        string Name,
+        decimal Length,
+        decimal Width,
+        decimal Height,
+        decimal? MaxWeight)
+        : this(Id, Name, Length, Width, Height, MaxWeight, ItemOrientations.Fixed)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a container template with optional weight limit and allowed orientations.
+    /// </summary>
+    /// <param name="Id">Caller-supplied template identifier.</param>
+    /// <param name="Name">Human-readable template name.</param>
+    /// <param name="Length">Container length in the canonical orientation.</param>
+    /// <param name="Width">Container width in the canonical orientation.</param>
+    /// <param name="Height">Container height in the canonical orientation.</param>
+    /// <param name="MaxWeight">Optional maximum weight capacity for this template.</param>
+    /// <param name="AllowedOrientations">Permitted 3D orientations for this container template.</param>
+    public ContainerTemplate(
+        int Id,
+        string Name,
+        decimal Length,
+        decimal Width,
+        decimal Height,
+        decimal? MaxWeight = null,
+        ItemOrientations AllowedOrientations = ItemOrientations.Fixed)
+    {
+        this.Id = Id;
+        this.Name = Name;
+        this.Length = Length;
+        this.Width = Width;
+        this.Height = Height;
+        this.MaxWeight = MaxWeight;
+        this.AllowedOrientations = AllowedOrientations;
+    }
+
+    /// <summary>
+    /// Deconstructs this template into its six v1.0.0–v1.2.0 components.
+    /// </summary>
+    public void Deconstruct(
+        out int Id,
+        out string Name,
+        out decimal Length,
+        out decimal Width,
+        out decimal Height,
+        out decimal? MaxWeight)
+    {
+        Id = this.Id;
+        Name = this.Name;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+        MaxWeight = this.MaxWeight;
+    }
+
+    /// <summary>
+    /// Deconstructs this template into all seven components, including <paramref name="AllowedOrientations"/>.
+    /// </summary>
+    public void Deconstruct(
+        out int Id,
+        out string Name,
+        out decimal Length,
+        out decimal Width,
+        out decimal Height,
+        out decimal? MaxWeight,
+        out ItemOrientations AllowedOrientations)
+    {
+        Id = this.Id;
+        Name = this.Name;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+        MaxWeight = this.MaxWeight;
+        AllowedOrientations = this.AllowedOrientations;
+    }
+}
 
 /// <summary>
 /// Item specification with optional weight, quantity, and rotation constraints for multi-container packing.
@@ -222,23 +320,124 @@ public sealed record MultiContainerOptions
 /// <summary>
 /// A single packed (or oversized) output container produced by <see cref="MultiContainerPacker"/>.
 /// </summary>
-/// <param name="Template">Selected container template, or <see langword="null"/> for an oversized single-item container.</param>
-/// <param name="Length">Outer container length.</param>
-/// <param name="Width">Outer container width.</param>
-/// <param name="Height">Outer container height.</param>
-/// <param name="TotalWeight">Sum of weights of all units in this container.</param>
-/// <param name="VolumeUtilizationPercent">Percentage of container volume filled by packed items.</param>
-/// <param name="IsOversized">True when the unit exceeded all available templates by dimensions or weight.</param>
-/// <param name="Placements">3D placements of all units inside this container.</param>
-public sealed record PackedContainer(
-    ContainerTemplate? Template,
-    decimal Length,
-    decimal Width,
-    decimal Height,
-    decimal TotalWeight,
-    decimal VolumeUtilizationPercent,
-    bool IsOversized,
-    IReadOnlyList<PackedItemPlacement> Placements);
+public sealed record PackedContainer
+{
+    /// <summary>Selected container template, or <see langword="null"/> for an oversized single-item container.</summary>
+    public ContainerTemplate? Template { get; init; }
+
+    /// <summary>Effective outer container length along the X axis matching <see cref="Placements"/>.</summary>
+    public decimal Length { get; init; }
+
+    /// <summary>Effective outer container width along the Z axis matching <see cref="Placements"/>.</summary>
+    public decimal Width { get; init; }
+
+    /// <summary>Effective outer container height along the Y (vertical) axis matching <see cref="Placements"/>.</summary>
+    public decimal Height { get; init; }
+
+    /// <summary>Sum of weights of all units in this container.</summary>
+    public decimal TotalWeight { get; init; }
+
+    /// <summary>Percentage of container volume filled by packed items.</summary>
+    public decimal VolumeUtilizationPercent { get; init; }
+
+    /// <summary>True when the unit exceeded all available templates by dimensions or weight.</summary>
+    public bool IsOversized { get; init; }
+
+    /// <summary>3D placements of all units inside this container.</summary>
+    public IReadOnlyList<PackedItemPlacement> Placements { get; init; }
+
+    /// <summary>Chosen single orientation flag applied to <see cref="Template"/> (default: <see cref="ItemOrientations.Fixed"/>).</summary>
+    public ItemOrientations ContainerOrientation { get; init; }
+
+    /// <summary>
+    /// Initializes a packed container with <see cref="ContainerOrientation"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
+    /// </summary>
+    public PackedContainer(
+        ContainerTemplate? Template,
+        decimal Length,
+        decimal Width,
+        decimal Height,
+        decimal TotalWeight,
+        decimal VolumeUtilizationPercent,
+        bool IsOversized,
+        IReadOnlyList<PackedItemPlacement> Placements)
+        : this(Template, Length, Width, Height, TotalWeight, VolumeUtilizationPercent, IsOversized, Placements, ItemOrientations.Fixed)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a packed container with an explicit <paramref name="ContainerOrientation"/>.
+    /// </summary>
+    public PackedContainer(
+        ContainerTemplate? Template,
+        decimal Length,
+        decimal Width,
+        decimal Height,
+        decimal TotalWeight,
+        decimal VolumeUtilizationPercent,
+        bool IsOversized,
+        IReadOnlyList<PackedItemPlacement> Placements,
+        ItemOrientations ContainerOrientation = ItemOrientations.Fixed)
+    {
+        this.Template = Template;
+        this.Length = Length;
+        this.Width = Width;
+        this.Height = Height;
+        this.TotalWeight = TotalWeight;
+        this.VolumeUtilizationPercent = VolumeUtilizationPercent;
+        this.IsOversized = IsOversized;
+        this.Placements = Placements;
+        this.ContainerOrientation = ContainerOrientation;
+    }
+
+    /// <summary>
+    /// Deconstructs this packed container into its eight v1.0.0–v1.2.0 components.
+    /// </summary>
+    public void Deconstruct(
+        out ContainerTemplate? Template,
+        out decimal Length,
+        out decimal Width,
+        out decimal Height,
+        out decimal TotalWeight,
+        out decimal VolumeUtilizationPercent,
+        out bool IsOversized,
+        out IReadOnlyList<PackedItemPlacement> Placements)
+    {
+        Template = this.Template;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+        TotalWeight = this.TotalWeight;
+        VolumeUtilizationPercent = this.VolumeUtilizationPercent;
+        IsOversized = this.IsOversized;
+        Placements = this.Placements;
+    }
+
+    /// <summary>
+    /// Deconstructs this packed container into all nine components, including <paramref name="ContainerOrientation"/>.
+    /// </summary>
+    public void Deconstruct(
+        out ContainerTemplate? Template,
+        out decimal Length,
+        out decimal Width,
+        out decimal Height,
+        out decimal TotalWeight,
+        out decimal VolumeUtilizationPercent,
+        out bool IsOversized,
+        out IReadOnlyList<PackedItemPlacement> Placements,
+        out ItemOrientations ContainerOrientation)
+    {
+        Template = this.Template;
+        Length = this.Length;
+        Width = this.Width;
+        Height = this.Height;
+        TotalWeight = this.TotalWeight;
+        VolumeUtilizationPercent = this.VolumeUtilizationPercent;
+        IsOversized = this.IsOversized;
+        Placements = this.Placements;
+        ContainerOrientation = this.ContainerOrientation;
+    }
+}
 
 /// <summary>
 /// Result of a <see cref="MultiContainerPacker.Pack"/> invocation.

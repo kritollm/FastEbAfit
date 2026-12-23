@@ -180,7 +180,12 @@ public static class FastEbAfitPacker
                 }
             }
 
-            return new PackResult(summary, packedList, unpackedList);
+            container.GetEffectiveDimensions(
+                summary.ContainerOrientation,
+                out decimal effL,
+                out decimal effW,
+                out decimal effH);
+            return new PackResult(summary, packedList, unpackedList, effL, effW, effH);
         }
         finally
         {
@@ -189,7 +194,264 @@ public static class FastEbAfitPacker
             if (rentedSpecs != null) ArrayPool<PackingItemSpec>.Shared.Return(rentedSpecs);
         }
     }
+
     private static FastPackSummary PackCore(
+        in PackingContainerSpec container,
+        ReadOnlySpan<PackingItemSpec> items,
+        Span<PackedItemPlacement> destinationPlacements,
+        Span<int> packedPerSpec,
+        bool writePlacements,
+        decimal minPackedVolume,
+        bool requireCompletePack,
+        out int writtenPlacements)
+    {
+        ItemOrientations containerOrient = OrientationMath.Normalize(container.AllowedOrientations);
+        if (containerOrient == ItemOrientations.Fixed)
+        {
+            return PackCoreSingleOrientation(
+                in container,
+                items,
+                destinationPlacements,
+                packedPerSpec,
+                writePlacements,
+                minPackedVolume,
+                requireCompletePack,
+                out writtenPlacements);
+        }
+
+        return PackCoreMultiOrientation(
+            in container,
+            containerOrient,
+            items,
+            destinationPlacements,
+            packedPerSpec,
+            writePlacements,
+            minPackedVolume,
+            requireCompletePack,
+            out writtenPlacements);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static FastPackSummary PackCoreMultiOrientation(
+        in PackingContainerSpec container,
+        ItemOrientations containerOrient,
+        ReadOnlySpan<PackingItemSpec> items,
+        Span<PackedItemPlacement> destinationPlacements,
+        Span<int> packedPerSpec,
+        bool writePlacements,
+        decimal minPackedVolume,
+        bool requireCompletePack,
+        out int writtenPlacements)
+    {
+        if (containerOrient == ItemOrientations.None)
+        {
+            writtenPlacements = 0;
+            bool validContainer = container.Length > 0m && container.Width > 0m && container.Height > 0m;
+            decimal containerVol = validContainer
+                ? ComputeVolumeSafe(container.Length, container.Width, container.Height)
+                : 0m;
+            int totalItemCount = 0;
+            decimal totalItemVol = 0m;
+            for (int i = 0; i < items.Length; i++)
+            {
+                ref readonly var spec = ref items[i];
+                if (spec.Quantity <= 0) continue;
+                totalItemCount = checked(totalItemCount + spec.Quantity);
+                if (spec.Dim1 > 0m && spec.Dim2 > 0m && spec.Dim3 > 0m)
+                {
+                    totalItemVol = SaturatingAddMulDecimal(totalItemVol, ComputeVolumeSafe(spec.Dim1, spec.Dim2, spec.Dim3), spec.Quantity);
+                }
+            }
+
+            return new FastPackSummary(
+                IsCompletePack: totalItemCount == 0,
+                TotalItemCount: totalItemCount,
+                PackedCount: 0,
+                UnpackedCount: totalItemCount,
+                PackedVolume: 0m,
+                ContainerVolume: containerVol,
+                TotalItemVolume: totalItemVol,
+                PercentContainerVolumePacked: 0m,
+                PercentItemVolumePacked: 0m,
+                ContainerOrientation: ItemOrientations.None);
+        }
+
+        bool allFreeRotation = true;
+        bool allItemsYawSymmetric = true;
+        int totalPositiveCount = 0;
+        for (int i = 0; i < items.Length; i++)
+        {
+            ref readonly var spec = ref items[i];
+            if (spec.Quantity <= 0) continue;
+            totalPositiveCount = checked(totalPositiveCount + spec.Quantity);
+            if (spec.Dim1 <= 0m || spec.Dim2 <= 0m || spec.Dim3 <= 0m) continue;
+            ItemOrientations allowed = OrientationMath.Normalize(spec.AllowedOrientations);
+            if (allowed == ItemOrientations.None) continue;
+            if (allowed != ItemOrientations.All)
+            {
+                allFreeRotation = false;
+                if (allItemsYawSymmetric && !OrientationMath.IsHorizontalYawSymmetric(allowed))
+                {
+                    allItemsYawSymmetric = false;
+                }
+            }
+        }
+
+        // Zero-overhead fast path when canonical Fixed orientation is allowed and every valid item is freely rotatable.
+        if ((containerOrient & ItemOrientations.Fixed) != 0 && (totalPositiveCount == 0 || allFreeRotation))
+        {
+            return PackCoreSingleOrientation(
+                in container,
+                items,
+                destinationPlacements,
+                packedPerSpec,
+                writePlacements,
+                minPackedVolume,
+                requireCompletePack,
+                out writtenPlacements);
+        }
+
+        Span<ItemOrientations> distinct = stackalloc ItemOrientations[6];
+        int orientCount = OrientationMath.GetDistinctContainerOrientations(
+            container.Length,
+            container.Width,
+            container.Height,
+            containerOrient,
+            allItemsYawSymmetric,
+            distinct);
+
+        if (orientCount <= 1)
+        {
+            ItemOrientations chosen = orientCount == 1 ? distinct[0] : ItemOrientations.Fixed;
+            OrientationMath.GetEffectiveContainerDimensions(
+                container.Length,
+                container.Width,
+                container.Height,
+                chosen,
+                out decimal effL,
+                out decimal effW,
+                out decimal effH);
+            var rotatedContainer = new PackingContainerSpec(container.Id, effL, effW, effH, ItemOrientations.Fixed);
+            var singleSummary = PackCoreSingleOrientation(
+                in rotatedContainer,
+                items,
+                destinationPlacements,
+                packedPerSpec,
+                writePlacements,
+                minPackedVolume,
+                requireCompletePack,
+                out writtenPlacements);
+            return singleSummary with { ContainerOrientation = chosen };
+        }
+
+        bool trackPackedPerSpec = !packedPerSpec.IsEmpty;
+        int placementsCap = writePlacements ? destinationPlacements.Length : 0;
+        PackedItemPlacement[]? rentedCandPlacements = null;
+        PackedItemPlacement[]? rentedBestPlacements = null;
+        int[]? rentedCandPerSpec = null;
+        int[]? rentedBestPerSpec = null;
+
+        try
+        {
+            Span<PackedItemPlacement> candPlacements = writePlacements && placementsCap > 0
+                ? (rentedCandPlacements = ArrayPool<PackedItemPlacement>.Shared.Rent(placementsCap)).AsSpan(0, placementsCap)
+                : Span<PackedItemPlacement>.Empty;
+            Span<PackedItemPlacement> bestPlacements = writePlacements && placementsCap > 0
+                ? (rentedBestPlacements = ArrayPool<PackedItemPlacement>.Shared.Rent(placementsCap)).AsSpan(0, placementsCap)
+                : Span<PackedItemPlacement>.Empty;
+
+            Span<int> candPerSpec = trackPackedPerSpec
+                ? (items.Length <= 64
+                    ? stackalloc int[items.Length]
+                    : (rentedCandPerSpec = ArrayPool<int>.Shared.Rent(items.Length)).AsSpan(0, items.Length))
+                : Span<int>.Empty;
+            Span<int> bestPerSpec = trackPackedPerSpec
+                ? (items.Length <= 64
+                    ? stackalloc int[items.Length]
+                    : (rentedBestPerSpec = ArrayPool<int>.Shared.Rent(items.Length)).AsSpan(0, items.Length))
+                : Span<int>.Empty;
+
+            bool hasBest = false;
+            FastPackSummary bestSummary = default;
+            int bestWritten = 0;
+            ItemOrientations bestOrientation = distinct[0];
+
+            for (int o = 0; o < orientCount; o++)
+            {
+                ItemOrientations orientFlag = distinct[o];
+                OrientationMath.GetEffectiveContainerDimensions(
+                    container.Length,
+                    container.Width,
+                    container.Height,
+                    orientFlag,
+                    out decimal effL,
+                    out decimal effW,
+                    out decimal effH);
+
+                if (trackPackedPerSpec)
+                {
+                    candPerSpec.Clear();
+                }
+
+                var rotatedContainer = new PackingContainerSpec(container.Id, effL, effW, effH, ItemOrientations.Fixed);
+                var candSummary = PackCoreSingleOrientation(
+                    in rotatedContainer,
+                    items,
+                    candPlacements,
+                    candPerSpec,
+                    writePlacements,
+                    minPackedVolume,
+                    requireCompletePack,
+                    out int candWritten);
+
+                bool isBetter = !hasBest
+                    || candSummary.PackedVolume > bestSummary.PackedVolume
+                    || (candSummary.PackedVolume == bestSummary.PackedVolume && candSummary.PackedCount > bestSummary.PackedCount);
+
+                if (isBetter)
+                {
+                    hasBest = true;
+                    bestSummary = candSummary with { ContainerOrientation = orientFlag };
+                    bestOrientation = orientFlag;
+                    bestWritten = candWritten;
+                    if (writePlacements && candWritten > 0)
+                    {
+                        candPlacements.Slice(0, candWritten).CopyTo(bestPlacements);
+                    }
+                    if (trackPackedPerSpec)
+                    {
+                        candPerSpec.CopyTo(bestPerSpec);
+                    }
+                }
+
+                if (candSummary.IsCompletePack)
+                {
+                    break;
+                }
+            }
+
+            if (writePlacements && bestWritten > 0)
+            {
+                bestPlacements.Slice(0, bestWritten).CopyTo(destinationPlacements);
+            }
+            if (trackPackedPerSpec)
+            {
+                bestPerSpec.CopyTo(packedPerSpec);
+            }
+
+            writtenPlacements = bestWritten;
+            return bestSummary with { ContainerOrientation = bestOrientation };
+        }
+        finally
+        {
+            if (rentedBestPerSpec != null) ArrayPool<int>.Shared.Return(rentedBestPerSpec);
+            if (rentedCandPerSpec != null) ArrayPool<int>.Shared.Return(rentedCandPerSpec);
+            if (rentedBestPlacements != null) ArrayPool<PackedItemPlacement>.Shared.Return(rentedBestPlacements);
+            if (rentedCandPlacements != null) ArrayPool<PackedItemPlacement>.Shared.Return(rentedCandPlacements);
+        }
+    }
+
+    private static FastPackSummary PackCoreSingleOrientation(
         in PackingContainerSpec container,
         ReadOnlySpan<PackingItemSpec> items,
         Span<PackedItemPlacement> destinationPlacements,
