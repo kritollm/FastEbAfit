@@ -676,5 +676,106 @@ public class ContainerOrientationTests
         AssertValidPacking(in container, result.ContainerOrientation, items, result.PackedItems);
     }
 
+    [Fact]
+    public void ReleaseGate_IntMaxValueQuantity_RotatableContainer_NoOomAndZeroAlloc()
+    {
+        // Repro from Codex 6.3 Astra & Claude Fable 5.2 release gate: previously threw OutOfMemoryException
+        // by renting PackedItemPlacement[totalPositiveCount] during multi-orientation volume tie-breaking.
+        var c = new PackingContainerSpec(1, 60.00000m, 40.00000m, 40.00000m, ItemOrientations.All);
+        var items = new PackingItemSpec[]
+        {
+            new(1, 10.00000m, 10.00000m, 10.00000m, int.MaxValue, ItemOrientations.UprightOnly)
+        };
+
+        for (int i = 0; i < 16; i++)
+        {
+            _ = FastEbAfitPacker.PackCountOnly(in c, items);
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var summary = FastEbAfitPacker.PackCountOnly(in c, items);
+        long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(96, summary.PackedCount);
+        Assert.Equal(ItemOrientations.Fixed, summary.ContainerOrientation);
+        Assert.Equal(0L, alloc);
+    }
+
+    [Fact]
+    public void ReleaseGate_SixDecimalOrientationTie_ZeroAllocOnBothSpanApis()
+    {
+        // Repro from Codex 6.3 Astra release gate: 6-decimal orientation ties must stay strictly 0 B.
+        var c = new PackingContainerSpec(1, 20.000001m, 10.000001m, 10.000001m, ItemOrientations.All);
+        var items = new PackingItemSpec[]
+        {
+            new(1, 10.000001m, 10.000001m, 10.000001m, 5, ItemOrientations.UprightOnly)
+        };
+        var dest = new PackedItemPlacement[5];
+
+        for (int i = 0; i < 16; i++)
+        {
+            _ = FastEbAfitPacker.Pack(in c, items, dest, out _);
+            _ = FastEbAfitPacker.PackCountOnly(in c, items);
+        }
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var sPack = FastEbAfitPacker.Pack(in c, items, dest, out int written);
+        long allocPack = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        before = GC.GetAllocatedBytesForCurrentThread();
+        var sCount = FastEbAfitPacker.PackCountOnly(in c, items);
+        long allocCount = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(sCount, sPack);
+        Assert.Equal(sPack.PackedCount, written);
+        Assert.Equal(0L, allocPack);
+        Assert.Equal(0L, allocCount);
+    }
+
+    [Fact]
+    public void ReleaseGate_UnderflowedAndRoundedPositiveOrientationTies_PickStrictlyLargerExactVolume()
+    {
+        // 1. Underflowed decimal volume (< 1e-28): Fixed fits 42e-30 (0m), Yaw fits 48e-30 (0m).
+        var tinyContainer = new PackingContainerSpec(1, 0.0000000006m, 0.0000000008m, 0.0000000001m, ItemOrientations.UprightOnly);
+        var tinyItems = new PackingItemSpec[]
+        {
+            new(1, 0.0000000006m, 0.0000000007m, 0.0000000001m, 1, ItemOrientations.Fixed),
+            new(2, 0.0000000008m, 0.0000000006m, 0.0000000001m, 1, ItemOrientations.Fixed)
+        };
+        var tinyCount = FastEbAfitPacker.PackCountOnly(in tinyContainer, tinyItems);
+        var tinyPack = FastEbAfitPacker.Pack(in tinyContainer, tinyItems);
+        Assert.Equal(ItemOrientations.Dim2X_Dim1Z_Dim3Y, tinyCount.ContainerOrientation);
+        Assert.Equal(ItemOrientations.Dim2X_Dim1Z_Dim3Y, tinyPack.ContainerOrientation);
+        Assert.Equal(2, Assert.Single(tinyPack.PackedItems).Id);
+
+        // 2. Positive rounded decimal tie at n=990_000 (12e-12 difference at the 30th digit lost in 28-digit
+        //    decimal rounding, preserved in Int128 scaled arithmetic with 0 B heap allocation).
+        decimal n = 990_000m;
+        var bigContainer = new PackingContainerSpec(2, n + 0.0002m, n + 0.0003m, n, ItemOrientations.UprightOnly);
+        var bigItems = new PackingItemSpec[]
+        {
+            new(1, n + 0.0001m, n + 0.0002m, n - 0.0003m, 1, ItemOrientations.Fixed), // exact: n^3 - 7e-8*n - 6e-12 (fits Fixed)
+            new(2, n + 0.0003m, n - 0.0002m, n - 0.0001m, 1, ItemOrientations.Fixed)  // exact: n^3 - 7e-8*n + 6e-12 (fits Yaw only; +12e-12 larger!)
+        };
+        var bigCount = FastEbAfitPacker.PackCountOnly(in bigContainer, bigItems);
+        var bigPack = FastEbAfitPacker.Pack(in bigContainer, bigItems);
+        Assert.Equal(ItemOrientations.Dim2X_Dim1Z_Dim3Y, bigCount.ContainerOrientation);
+        Assert.Equal(ItemOrientations.Dim2X_Dim1Z_Dim3Y, bigPack.ContainerOrientation);
+        Assert.Equal(2, Assert.Single(bigPack.PackedItems).Id);
+    }
+
+    [Fact]
+    public void ReleaseGate_OptionalParameterDefaultNew_CompilesWithoutCS1736_AndDecodesToFixed()
+    {
+        static (ItemOrientations c, ItemOrientations s) CheckDefaults(
+            PackingContainerSpec container = new(),
+            FastPackSummary summary = new())
+            => (container.AllowedOrientations, summary.ContainerOrientation);
+
+        var (cOrient, sOrient) = CheckDefaults();
+        Assert.Equal(ItemOrientations.Fixed, cOrient);
+        Assert.Equal(ItemOrientations.Fixed, sOrient);
+    }
+
     #endregion
 }

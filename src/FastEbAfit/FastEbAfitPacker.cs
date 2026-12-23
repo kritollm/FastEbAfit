@@ -301,12 +301,12 @@ public static class FastEbAfitPacker
 
         bool allFreeRotation = true;
         bool allItemsYawSymmetric = true;
-        int totalPositiveCount = 0;
+        bool hasAnyPositive = false;
         for (int i = 0; i < items.Length; i++)
         {
             ref readonly var spec = ref items[i];
             if (spec.Quantity <= 0) continue;
-            totalPositiveCount = checked(totalPositiveCount + spec.Quantity);
+            hasAnyPositive = true;
             if (spec.Dim1 <= 0m || spec.Dim2 <= 0m || spec.Dim3 <= 0m) continue;
             ItemOrientations allowed = OrientationMath.Normalize(spec.AllowedOrientations);
             if (allowed == ItemOrientations.None) continue;
@@ -322,7 +322,7 @@ public static class FastEbAfitPacker
 
         // Zero-overhead single-orientation fast path when every valid item is freely rotatable
         // (all 6 orthogonal orientations allowed). Prefer Fixed if permitted; otherwise pick the lowest set bit.
-        if (totalPositiveCount == 0 || allFreeRotation)
+        if (!hasAnyPositive || allFreeRotation)
         {
             ItemOrientations chosen = (containerOrient & ItemOrientations.Fixed) != 0
                 ? ItemOrientations.Fixed
@@ -395,9 +395,11 @@ public static class FastEbAfitPacker
         }
 
         // Phase A: Count-only sweep (zero ArrayPool placement scratch buffers, never touches destinationPlacements).
-        // Guarantees Pack never throws when a losing orientation packs more units than the winning orientation.
+        // Uses ExactPackVolume (0 B Int128 on scaled paths; exact 10^84 BigInteger on decimal fallback) so
+        // orientation ties never allocate on scaled paths, never rent placement buffers, and stay 100% exact.
         bool hasBest = false;
         FastPackSummary bestSummary = default;
+        ExactPackVolume bestExact = default;
         ItemOrientations bestOrientation = distinct[0];
 
         for (int o = 0; o < orientCount; o++)
@@ -413,6 +415,7 @@ public static class FastEbAfitPacker
                 out decimal effH);
 
             var rotatedContainer = new PackingContainerSpec(container.Id, effL, effW, effH, ItemOrientations.Fixed);
+            ExactPackVolume candExact = default;
             var candSummary = PackCoreSingleOrientation(
                 in rotatedContainer,
                 items,
@@ -421,41 +424,25 @@ public static class FastEbAfitPacker
                 writePlacements: false,
                 minPackedVolume,
                 requireCompletePack,
-                out _);
+                out _,
+                ref candExact);
 
             bool isBetter;
-            if (!hasBest || candSummary.PackedVolume > bestSummary.PackedVolume)
+            if (!hasBest)
             {
                 isBetter = true;
             }
-            else if (candSummary.PackedVolume == bestSummary.PackedVolume)
-            {
-                if (candSummary.PackedVolume > 0m)
-                {
-                    int exactCmp = CompareExactOrientationVolumes1e84(
-                        in container,
-                        items,
-                        orientFlag,
-                        bestOrientation,
-                        minPackedVolume,
-                        requireCompletePack,
-                        totalPositiveCount);
-                    isBetter = exactCmp > 0 || (exactCmp == 0 && candSummary.PackedCount > bestSummary.PackedCount);
-                }
-                else
-                {
-                    isBetter = candSummary.PackedCount > bestSummary.PackedCount;
-                }
-            }
             else
             {
-                isBetter = false;
+                int volCmp = ExactPackVolume.Compare(in candExact, in bestExact, candSummary.PackedVolume, bestSummary.PackedVolume);
+                isBetter = volCmp > 0 || (volCmp == 0 && candSummary.PackedCount > bestSummary.PackedCount);
             }
 
             if (isBetter)
             {
                 hasBest = true;
                 bestSummary = candSummary with { ContainerOrientation = orientFlag };
+                bestExact = candExact;
                 bestOrientation = orientFlag;
             }
 
@@ -504,94 +491,50 @@ public static class FastEbAfitPacker
         return finalSummary with { ContainerOrientation = bestOrientation };
     }
 
-    private static int CompareExactOrientationVolumes1e84(
-        in PackingContainerSpec container,
-        ReadOnlySpan<PackingItemSpec> items,
-        ItemOrientations candOrientation,
-        ItemOrientations bestOrientation,
-        decimal minPackedVolume,
-        bool requireCompletePack,
-        int totalPositiveCount)
+    private struct ExactPackVolume
     {
-        // Fast guard: if every valid item and container dimension has <= 6 decimal places and fits comfortably
-        // within decimal exactness (<= 27 digits), decimal PackedVolume is already exact.
-        bool needsExact = container.Length.Scale + container.Width.Scale + container.Height.Scale > 28;
-        if (!needsExact)
+        public Int128 ScaledVolume;
+        public long Scale;
+        public BigInteger Fallback1e84;
+        public bool HasFallback1e84;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ExactPackVolume FromScaled(long scale, Int128 scaledVolume) =>
+            new ExactPackVolume { Scale = scale, ScaledVolume = scaledVolume };
+
+        public static ExactPackVolume FromFallback1e84(BigInteger exact1e84) =>
+            new ExactPackVolume { Fallback1e84 = exact1e84, HasFallback1e84 = true };
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Compare(
+            in ExactPackVolume cand,
+            in ExactPackVolume best,
+            decimal candDecVol,
+            decimal bestDecVol)
         {
-            for (int i = 0; i < items.Length; i++)
+            if (cand.Scale > 0 && best.Scale == cand.Scale)
             {
-                ref readonly var s = ref items[i];
-                if (s.Quantity <= 0 || s.Dim1 <= 0m || s.Dim2 <= 0m || s.Dim3 <= 0m) continue;
-                int totalScale = s.Dim1.Scale + s.Dim2.Scale + s.Dim3.Scale;
-                if (totalScale > 12 || s.Dim1 >= 1_000_000m || s.Dim2 >= 1_000_000m || s.Dim3 >= 1_000_000m)
-                {
-                    needsExact = true;
-                    break;
-                }
+                return cand.ScaledVolume.CompareTo(best.ScaledVolume);
             }
-        }
 
-        if (!needsExact)
-        {
-            return 0;
-        }
-
-        BigInteger candVol = ComputeExactOrientationVolume1e84(
-            in container, items, candOrientation, minPackedVolume, requireCompletePack, totalPositiveCount);
-        BigInteger bestVol = ComputeExactOrientationVolume1e84(
-            in container, items, bestOrientation, minPackedVolume, requireCompletePack, totalPositiveCount);
-        return candVol.CompareTo(bestVol);
-    }
-
-    private static BigInteger ComputeExactOrientationVolume1e84(
-        in PackingContainerSpec container,
-        ReadOnlySpan<PackingItemSpec> items,
-        ItemOrientations orientation,
-        decimal minPackedVolume,
-        bool requireCompletePack,
-        int totalPositiveCount)
-    {
-        PackedItemPlacement[]? rentedPlacements = null;
-        int[]? rentedPerSpec = null;
-        try
-        {
-            Span<PackedItemPlacement> placements = totalPositiveCount > 0
-                ? (rentedPlacements = ArrayPool<PackedItemPlacement>.Shared.Rent(totalPositiveCount)).AsSpan(0, totalPositiveCount)
-                : Span<PackedItemPlacement>.Empty;
-            Span<int> perSpec = items.Length <= 64
-                ? stackalloc int[items.Length]
-                : (rentedPerSpec = ArrayPool<int>.Shared.Rent(items.Length)).AsSpan(0, items.Length);
-            perSpec.Clear();
-
-            OrientationMath.GetEffectiveContainerDimensions(
-                container.Length, container.Width, container.Height, orientation,
-                out decimal effL, out decimal effW, out decimal effH);
-            var rotatedContainer = new PackingContainerSpec(container.Id, effL, effW, effH, ItemOrientations.Fixed);
-            _ = PackCoreSingleOrientation(
-                in rotatedContainer,
-                items,
-                placements,
-                perSpec,
-                writePlacements: true,
-                minPackedVolume,
-                requireCompletePack,
-                out _);
-
-            BigInteger total = BigInteger.Zero;
-            for (int i = 0; i < items.Length; i++)
+            if (cand.HasFallback1e84 || best.HasFallback1e84)
             {
-                int count = perSpec[i];
-                if (count <= 0) continue;
-                ref readonly var s = ref items[i];
-                BigInteger unitVol = ToExact28(s.Dim1) * ToExact28(s.Dim2) * ToExact28(s.Dim3);
-                total += unitVol * count;
+                BigInteger c = cand.HasFallback1e84 ? cand.Fallback1e84 : BigInteger.Zero;
+                BigInteger b = best.HasFallback1e84 ? best.Fallback1e84 : BigInteger.Zero;
+                return c.CompareTo(b);
             }
-            return total;
-        }
-        finally
-        {
-            if (rentedPerSpec != null) ArrayPool<int>.Shared.Return(rentedPerSpec);
-            if (rentedPlacements != null) ArrayPool<PackedItemPlacement>.Shared.Return(rentedPlacements);
+
+            if (cand.Scale > 0 && best.Scale == 0)
+            {
+                return cand.ScaledVolume > 0 ? 1 : 0;
+            }
+
+            if (cand.Scale == 0 && best.Scale > 0)
+            {
+                return best.ScaledVolume > 0 ? -1 : 0;
+            }
+
+            return candDecVol.CompareTo(bestDecVol);
         }
     }
 
@@ -615,6 +558,7 @@ public static class FastEbAfitPacker
         return negative ? -mantissa : mantissa;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static FastPackSummary PackCoreSingleOrientation(
         in PackingContainerSpec container,
         ReadOnlySpan<PackingItemSpec> items,
@@ -624,6 +568,29 @@ public static class FastEbAfitPacker
         decimal minPackedVolume,
         bool requireCompletePack,
         out int writtenPlacements)
+    {
+        return PackCoreSingleOrientation(
+            in container,
+            items,
+            destinationPlacements,
+            packedPerSpec,
+            writePlacements,
+            minPackedVolume,
+            requireCompletePack,
+            out writtenPlacements,
+            ref Unsafe.NullRef<ExactPackVolume>());
+    }
+
+    private static FastPackSummary PackCoreSingleOrientation(
+        in PackingContainerSpec container,
+        ReadOnlySpan<PackingItemSpec> items,
+        Span<PackedItemPlacement> destinationPlacements,
+        Span<int> packedPerSpec,
+        bool writePlacements,
+        decimal minPackedVolume,
+        bool requireCompletePack,
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -719,7 +686,7 @@ public static class FastEbAfitPacker
         // Fast-path 1: Single valid item fit check
         if (totalValidCount == 1)
         {
-            return SolveSingleItem(
+            var singleRes = SolveSingleItem(
                 in container,
                 items,
                 totalItemCount,
@@ -731,6 +698,11 @@ public static class FastEbAfitPacker
                 packedPerSpec,
                 writePlacements,
                 out writtenPlacements);
+            if (!Unsafe.IsNullRef(ref exactVolume) && singleRes.PackedCount > 0)
+            {
+                exactVolume = ExactPackVolume.FromScaled(1L, 1);
+            }
+            return singleRes;
         }
 
         // Fast minimal exact scale determination via decimal.Scale (0 decimal multiplies on common path).
@@ -779,7 +751,8 @@ public static class FastEbAfitPacker
                 destinationPlacements,
                 packedPerSpec,
                 writePlacements,
-                out writtenPlacements);
+                out writtenPlacements,
+                ref exactVolume);
         }
 
         return SolveDecimalFallback(
@@ -796,7 +769,8 @@ public static class FastEbAfitPacker
             destinationPlacements,
             packedPerSpec,
             writePlacements,
-            out writtenPlacements);
+            out writtenPlacements,
+            ref exactVolume);
     }
 
     private static FastPackSummary SolveSingleItem(
@@ -1106,7 +1080,8 @@ public static class FastEbAfitPacker
         Span<int> packedPerSpec,
         bool writePlacements,
         out int writtenPlacements,
-        int minAcceptedPackedCount)
+        int minAcceptedPackedCount,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -1526,6 +1501,11 @@ public static class FastEbAfitPacker
 
             if (!writePlacements && packedPerSpec.IsEmpty)
             {
+                if (!Unsafe.IsNullRef(ref exactVolume))
+                {
+                    exactVolume = ExactPackVolume.FromScaled(scale, bestVolume);
+                }
+
                 return BuildSummary(
                     isCompletePack: !anyInvalidItem && bestPackedCount == totalValidCount,
                     totalItemCount: totalItemCount,
@@ -3916,7 +3896,8 @@ public static class FastEbAfitPacker
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
-        out int writtenPlacements)
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -3937,7 +3918,8 @@ public static class FastEbAfitPacker
                 containerVol, totalItemVol, anyInvalidItem, allFreeRotation,
                 minPackedVolume, minScaledVol, requireCompletePack,
                 destinationPlacements, packedPerSpec, writePlacements,
-                out writtenPlacements);
+                out writtenPlacements,
+                ref exactVolume);
         }
 
         UniqueTypeScaled[]? rentedTypes = null;
@@ -4107,7 +4089,8 @@ public static class FastEbAfitPacker
                         minPackedVolume, minScaledVol, requireCompletePack,
                         activeTypes, runs,
                         destinationPlacements, packedPerSpec, writePlacements,
-                        out writtenPlacements);
+                        out writtenPlacements,
+                        ref exactVolume);
                 }
 
                 return DispatchGeneralScaled(
@@ -4119,7 +4102,8 @@ public static class FastEbAfitPacker
                     activeTypes, runs,
                     destinationPlacements, packedPerSpec, writePlacements,
                     out writtenPlacements,
-                    minAcceptedPackedCount: 0);
+                    minAcceptedPackedCount: 0,
+                    ref exactVolume);
             }
             finally
             {
@@ -4145,7 +4129,8 @@ public static class FastEbAfitPacker
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
-        out int writtenPlacements)
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -4190,6 +4175,11 @@ public static class FastEbAfitPacker
                 return BuildSummary(false, totalItemCount, 0, 0m, containerVol, totalItemVol);
             }
 
+            if (!Unsafe.IsNullRef(ref exactVolume))
+            {
+                exactVolume = ExactPackVolume.FromScaled(scale, (Int128)totalValidCount * sd1 * sd2 * sd3);
+            }
+
             return EmitSingleRunPlanScaled(
                 in plan, scale,
                 spec.Id, 0, spec.Dim1, spec.Dim2, spec.Dim3,
@@ -4219,7 +4209,8 @@ public static class FastEbAfitPacker
                 containerVol, totalItemVol, anyInvalidItem, allFreeRotation,
                 minPackedVolume, minScaledVol, requireCompletePack, plan.TotalCap,
                 destinationPlacements, packedPerSpec, writePlacements,
-                out int ebWritten);
+                out int ebWritten,
+                ref exactVolume);
 
             if (ebSummary.PackedCount > plan.TotalCap)
             {
@@ -4237,6 +4228,11 @@ public static class FastEbAfitPacker
         if (minPackedVolume > 0m && packedVol < minPackedVolume)
         {
             return BuildSummary(false, totalItemCount, 0, 0m, containerVol, totalItemVol);
+        }
+
+        if (!Unsafe.IsNullRef(ref exactVolume))
+        {
+            exactVolume = ExactPackVolume.FromScaled(scale, (Int128)plan.TotalCap * itemScaledVol);
         }
 
         return EmitSingleRunPlanScaled(
@@ -4260,7 +4256,8 @@ public static class FastEbAfitPacker
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
-        out int writtenPlacements)
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         Sort3(sd1, sd2, sd3, out long sa, out long sb, out long sc);
         UniqueTypeScaled singleType = new UniqueTypeScaled
@@ -4301,7 +4298,8 @@ public static class FastEbAfitPacker
             MemoryMarshal.CreateSpan(ref singleRun, 1),
             destinationPlacements, packedPerSpec, writePlacements,
             out writtenPlacements,
-            minAcceptedPackedCount: planTotalCap + 1);
+            minAcceptedPackedCount: planTotalCap + 1,
+            ref exactVolume);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -4325,7 +4323,8 @@ public static class FastEbAfitPacker
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
-        out int writtenPlacements)
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
         var plan = FindBestHomogeneousPlanScaled(sL, sW, sH, totalValidCount, ref activeTypes[0], out bool provablyOptimal);
@@ -4341,6 +4340,11 @@ public static class FastEbAfitPacker
             if (!requireCompletePack && minPackedVolume > 0m && itemUnitVol * totalValidCount < minPackedVolume)
             {
                 return BuildSummary(false, totalItemCount, 0, 0m, containerVol, totalItemVol);
+            }
+
+            if (!Unsafe.IsNullRef(ref exactVolume))
+            {
+                exactVolume = ExactPackVolume.FromScaled(scale, (Int128)totalValidCount * activeTypes[0].Volume);
             }
 
             return EmitPlanPlacementsScaled(
@@ -4376,7 +4380,8 @@ public static class FastEbAfitPacker
                 activeTypes, runs,
                 destinationPlacements, packedPerSpec, writePlacements,
                 out int ebWritten,
-                minAcceptedPackedCount: plan.TotalCap + 1);
+                minAcceptedPackedCount: plan.TotalCap + 1,
+                ref exactVolume);
 
             if (ebSummary.PackedCount > plan.TotalCap)
             {
@@ -4393,6 +4398,11 @@ public static class FastEbAfitPacker
         if (minPackedVolume > 0m && itemUnitVol * plan.TotalCap < minPackedVolume)
         {
             return BuildSummary(false, totalItemCount, 0, 0m, containerVol, totalItemVol);
+        }
+
+        if (!Unsafe.IsNullRef(ref exactVolume))
+        {
+            exactVolume = ExactPackVolume.FromScaled(scale, (Int128)plan.TotalCap * activeTypes[0].Volume);
         }
 
         // Emit the analytical solution (which packed >= EB-AFIT)
@@ -4417,7 +4427,8 @@ public static class FastEbAfitPacker
         Span<int> packedPerSpec,
         bool writePlacements,
         out int writtenPlacements,
-        int minAcceptedPackedCount)
+        int minAcceptedPackedCount,
+        ref ExactPackVolume exactVolume)
     {
         if (maxDim * scale <= MaxInt32DimBound && activeTypes.Length * 6 <= ushort.MaxValue)
         {
@@ -4442,7 +4453,8 @@ public static class FastEbAfitPacker
                     activeTypes, runs,
                     destinationPlacements, packedPerSpec, writePlacements,
                     out writtenPlacements,
-                    effMinAcceptedCount);
+                    effMinAcceptedCount,
+                    ref exactVolume);
             }
         }
 
@@ -4455,7 +4467,8 @@ public static class FastEbAfitPacker
             activeTypes, runs,
             destinationPlacements, packedPerSpec, writePlacements,
             out writtenPlacements,
-            minAcceptedPackedCount);
+            minAcceptedPackedCount,
+            ref exactVolume);
     }
 
     private readonly struct HomogeneousPlanScaled
@@ -5157,7 +5170,8 @@ public static class FastEbAfitPacker
         Span<int> packedPerSpec,
         bool writePlacements,
         out int writtenPlacements,
-        int minAcceptedPackedCount)
+        int minAcceptedPackedCount,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -5348,6 +5362,11 @@ public static class FastEbAfitPacker
             // If caller only wanted counts and doesn't need placements, we already have exact bestPackedCount & bestVolume!
             if (!writePlacements && packedPerSpec.IsEmpty)
             {
+                if (!Unsafe.IsNullRef(ref exactVolume))
+                {
+                    exactVolume = ExactPackVolume.FromScaled(scale, bestVolume);
+                }
+
                 decimal exactPackedVol = bestVolume <= (Int128)decimal.MaxValue
                     ? (decimal)bestVolume / scale / scale / scale
                     : ComputeExactDecimalVolumeFromScaledReport(ref state, types, runs, bestVariant, bestLayerThickness, sL, sW, sH, initialScrap);
@@ -6828,7 +6847,8 @@ public static class FastEbAfitPacker
         Span<PackedItemPlacement> destinationPlacements,
         Span<int> packedPerSpec,
         bool writePlacements,
-        out int writtenPlacements)
+        out int writtenPlacements,
+        ref ExactPackVolume exactVolume)
     {
         writtenPlacements = 0;
 
@@ -7088,6 +7108,21 @@ public static class FastEbAfitPacker
             if (state.Packing) FindNextLayerDecimal(ref state, activeTypes);
         }
         while (state.Packing);
+
+        if (!Unsafe.IsNullRef(ref exactVolume) && state.PackedItemCount > 0)
+        {
+            BigInteger exact1e84 = BigInteger.Zero;
+            for (int u = 0; u < activeTypes.Length; u++)
+            {
+                int packedForType = activeTypes[u].TotalCount - activeTypes[u].RemainingCount;
+                if (packedForType > 0)
+                {
+                    ref readonly var t = ref activeTypes[u];
+                    exact1e84 += ToExact28(t.D1) * ToExact28(t.D2) * ToExact28(t.D3) * packedForType;
+                }
+            }
+            exactVolume = ExactPackVolume.FromFallback1e84(exact1e84);
+        }
 
         writtenPlacements = writePlacements ? state.PackedItemCount : 0;
         return BuildSummary(

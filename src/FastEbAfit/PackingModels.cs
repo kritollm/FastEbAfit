@@ -88,14 +88,6 @@ public readonly record struct PackingContainerSpec
     }
 
     /// <summary>
-    /// Initializes an empty container specification with <see cref="AllowedOrientations"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
-    /// </summary>
-    public PackingContainerSpec()
-    {
-        _orientationsXorFixed = 0;
-    }
-
-    /// <summary>
     /// Initializes a container specification locked to its canonical <see cref="ItemOrientations.Fixed"/> orientation.
     /// </summary>
     /// <param name="Id">Caller-supplied container identifier.</param>
@@ -388,14 +380,6 @@ public readonly record struct FastPackSummary
 
     /// <summary>Percentage of requested item volume packed (0..100).</summary>
     public decimal PercentItemVolumePacked { get; init; }
-
-    /// <summary>
-    /// Initializes an empty packing summary with <see cref="ContainerOrientation"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
-    /// </summary>
-    public FastPackSummary()
-    {
-        _containerOrientationXorFixed = 0;
-    }
 
     /// <summary>
     /// Initializes a packing summary with <see cref="ContainerOrientation"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
