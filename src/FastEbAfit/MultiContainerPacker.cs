@@ -141,7 +141,7 @@ public static class MultiContainerPacker
                 $"MaxAdaptiveCandidateLimit ({options.MaxAdaptiveCandidateLimit}) must be >= InitialCandidateLimit ({options.InitialCandidateLimit}).");
         }
 
-        if (!Enum.IsDefined(typeof(MultiContainerOrderingStrategy), options.OrderingStrategy))
+        if ((uint)options.OrderingStrategy > (uint)MultiContainerOrderingStrategy.AutoBest)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(options.OrderingStrategy),
@@ -3010,7 +3010,7 @@ public static class MultiContainerPacker
     {
         public readonly BigInteger ScoreNum;
         public readonly BigInteger ScoreDen;
-        public readonly decimal Volume;
+        public readonly BigInteger VolumeExact;
         public readonly decimal Weight;
         public readonly int FirstOrder;
         public readonly ItemGroup Group;
@@ -3018,19 +3018,29 @@ public static class MultiContainerPacker
         public DominantRationalEntry(
             BigInteger scoreNum,
             BigInteger scoreDen,
-            decimal volume,
+            BigInteger volumeExact,
             decimal weight,
             int firstOrder,
             in ItemGroup group)
         {
             ScoreNum = scoreNum;
             ScoreDen = scoreDen;
-            Volume = volume;
+            VolumeExact = volumeExact;
             Weight = weight;
             FirstOrder = firstOrder;
             Group = group;
         }
     }
+
+    private static BigInteger ToExact28(decimal value)
+    {
+        GetDecimalExactParts(value, out BigInteger mantissa, out int scale);
+        int shift = 28 - scale;
+        return shift > 0 ? mantissa * BigInteger.Pow(10, shift) : mantissa;
+    }
+
+    private static BigInteger ComputeExactVolume84(decimal d1, decimal d2, decimal d3)
+        => ToExact28(d1) * ToExact28(d2) * ToExact28(d3);
 
     private static void SortGroupsDominantResourceDesc(
         Span<ItemGroup> groups,
@@ -3039,25 +3049,31 @@ public static class MultiContainerPacker
         int count = groups.Length;
         if (count <= 1) return;
 
-        decimal refVol = 0m;
+        BigInteger refVolExact = BigInteger.Zero;
         decimal refWeight = 0m;
         for (int t = 0; t < sortedTemplates.Length; t++)
         {
-            if (sortedTemplates[t].Volume > refVol) refVol = sortedTemplates[t].Volume;
+            var tpl = sortedTemplates[t].Template;
+            BigInteger tVolExact = ComputeExactVolume84(tpl.Length, tpl.Width, tpl.Height);
+            if (tVolExact > refVolExact) refVolExact = tVolExact;
             if (sortedTemplates[t].EffectiveMaxWeight > refWeight) refWeight = sortedTemplates[t].EffectiveMaxWeight;
         }
 
-        // Gracefully fall back when no template has a weight cap or valid reference volume.
-        if (refVol <= 0m || refWeight <= 0m)
+        // Gracefully fall back when no template has a valid reference volume.
+        if (refVolExact <= BigInteger.Zero)
         {
             SortGroupsVolumeThenWeightDesc(groups);
             return;
         }
 
-        GetDecimalExactParts(refVol, out BigInteger mRefVol, out int sRefVol);
-        GetDecimalExactParts(refWeight, out BigInteger mRefWeight, out int sRefWeight);
-        BigInteger refVolPow = BigInteger.Pow(10, sRefVol);
-        BigInteger refWeightPow = BigInteger.Pow(10, sRefWeight);
+        bool hasWeightCap = refWeight > 0m;
+        BigInteger mRefWeight = BigInteger.Zero;
+        BigInteger refWeightPow = BigInteger.One;
+        if (hasWeightCap)
+        {
+            GetDecimalExactParts(refWeight, out mRefWeight, out int sRefWeight);
+            refWeightPow = BigInteger.Pow(10, sRefWeight);
+        }
 
         var entries = ArrayPool<DominantRationalEntry>.Shared.Rent(count);
         try
@@ -3065,28 +3081,35 @@ public static class MultiContainerPacker
             for (int i = 0; i < count; i++)
             {
                 ref readonly var g = ref groups[i];
-                GetDecimalExactParts(g.Volume, out BigInteger mVol, out int sVol);
-                BigInteger volNum = mVol * refVolPow;
-                BigInteger volDen = mRefVol * BigInteger.Pow(10, sVol);
-
-                GetDecimalExactParts(g.Weight, out BigInteger mW, out int sW);
-                BigInteger wNum = mW * refWeightPow;
-                BigInteger wDen = mRefWeight * BigInteger.Pow(10, sW);
-
+                BigInteger volExact = ComputeExactVolume84(g.Dim1, g.Dim2, g.Dim3);
                 BigInteger scoreNum;
                 BigInteger scoreDen;
-                if (wNum * volDen > volNum * wDen)
+
+                if (hasWeightCap)
                 {
-                    scoreNum = wNum;
-                    scoreDen = wDen;
+                    GetDecimalExactParts(g.Weight, out BigInteger mW, out int sW);
+                    BigInteger wNum = mW * refWeightPow;
+                    BigInteger wDen = mRefWeight * BigInteger.Pow(10, sW);
+
+                    if (wNum * refVolExact > volExact * wDen)
+                    {
+                        scoreNum = wNum;
+                        scoreDen = wDen;
+                    }
+                    else
+                    {
+                        scoreNum = volExact;
+                        scoreDen = refVolExact;
+                    }
                 }
                 else
                 {
-                    scoreNum = volNum;
-                    scoreDen = volDen;
+                    // Unweighted: rank strictly by exact 10^84 volume DESC (no decimal rounding loss).
+                    scoreNum = volExact;
+                    scoreDen = BigInteger.One;
                 }
 
-                entries[i] = new DominantRationalEntry(scoreNum, scoreDen, g.Volume, g.Weight, g.FirstOrder, in g);
+                entries[i] = new DominantRationalEntry(scoreNum, scoreDen, volExact, g.Weight, g.FirstOrder, in g);
             }
 
             Span<DominantRationalEntry> span = entries.AsSpan(0, count);
@@ -3126,7 +3149,7 @@ public static class MultiContainerPacker
         BigInteger rhs = a.ScoreNum * b.ScoreDen;
         int cmp = lhs.CompareTo(rhs);
         if (cmp != 0) return cmp;
-        cmp = b.Volume.CompareTo(a.Volume);
+        cmp = b.VolumeExact.CompareTo(a.VolumeExact);
         if (cmp != 0) return cmp;
         cmp = b.Weight.CompareTo(a.Weight);
         return cmp != 0 ? cmp : a.FirstOrder.CompareTo(b.FirstOrder);

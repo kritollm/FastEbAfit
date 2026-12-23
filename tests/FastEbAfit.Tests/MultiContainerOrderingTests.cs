@@ -444,4 +444,61 @@ public sealed class MultiContainerOrderingTests
             }
         }
     }
+
+    [Fact]
+    public void DominantResourceDescending_HighPrecisionEqualRoundedVolume_RanksStrictlyLargerFirst()
+    {
+        // Astra #6 precision repro:
+        // x = 3.0000000000000000000000000001m => (2 * x * 0.5) rounds to 3m in decimal,
+        // matching (2 * 3 * 0.5) = 3m. Exact 10^84 volume math must rank item 2 strictly first.
+        const decimal x = 3.0000000000000000000000000001m;
+        var templates = new[]
+        {
+            new ContainerTemplate(1, "UnitBox", 2m, 3.1m, 0.5m)
+        };
+        var items = new[]
+        {
+            new WeightedItemSpec(1, 2m, 3m, 0.5m, Weight: 0m, Quantity: 1),
+            new WeightedItemSpec(2, 2m, x, 0.5m, Weight: 0m, Quantity: 1),
+        };
+
+        var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
+        {
+            OrderingStrategy = MultiContainerOrderingStrategy.DominantResourceDescending
+        });
+
+        Assert.True(result.IsSuccessful);
+        Assert.Equal(2, result.Containers.Count);
+        Assert.Equal(2, result.Containers[0].Placements[0].Id);
+        Assert.Equal(1, result.Containers[1].Placements[0].Id);
+    }
+
+    [Fact]
+    public void DominantResourceDescending_TinySub1eMinus10Dimensions_DoesNotUnderflowReferenceVolume()
+    {
+        // Astra #6 underflow repro:
+        // d = 1e-10m => decimal d*d*d = 1e-30 underflows to 0m.
+        // With exact 10^84 volume math, item 2 (vol ratio 0.9, weight ratio 0.1) strictly beats
+        // item 1 (vol ratio 0.6, weight ratio 0.3) instead of falling back to weight ratio.
+        const decimal d = 1e-10m;
+        var templates = new[]
+        {
+            new ContainerTemplate(1, "TinyBox", d, d, d, MaxWeight: 1m)
+        };
+        var items = new[]
+        {
+            new WeightedItemSpec(1, 0.6m * d, d, d, Weight: 0.3m, Quantity: 1),
+            new WeightedItemSpec(2, 0.9m * d, d, d, Weight: 0.1m, Quantity: 1),
+        };
+
+        var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
+        {
+            OrderingStrategy = MultiContainerOrderingStrategy.DominantResourceDescending
+        });
+
+        Assert.True(result.IsSuccessful);
+        Assert.Equal(2, result.Containers.Count);
+        Assert.Equal(2, result.Containers[0].Placements[0].Id);
+        Assert.Equal(1, result.Containers[1].Placements[0].Id);
+    }
 }
