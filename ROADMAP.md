@@ -31,7 +31,7 @@ Ideas and future enhancements under evaluation for **FastEbAfit** (post-`v1.2.0`
   - Accepts user-supplied JSON and RFC 4180 CSV order datasets (preserving exact input row order and strict decimal round-trip parsing), plus deterministic multi-profile `--fuzz` mode with replayable failure exports.
   - Runs an independent, xUnit-free exact 28-digit `BigInteger` 3D geometry & bipartite max-flow orientation validator on both `CromulentBisgetti.EB_AFIT` and `FastEbAfit`, alongside `Pack`/`PackCountOnly` and `FastEbAfitAdapter.Run` parity checks.
   - Reports exact `10⁸⁴` volume comparison, equal-volume layout-diff classification (`ExactLayoutMatch`, `SameItemsDifferentCoords`, `SameVolumeDifferentSelection`), separate exit codes (`0` success, `1` correctness failure, `2` CLI/input error, `3` heuristic volume loss unless `--allow-volume-loss`, `4` internal error), steady-state `--bench` timing/allocations, Markdown stdout, and camelCase JSON reports (`--out`).
-  - Ships ready-to-run samples in `tools/FastEbAfit.DiffHarness/samples/`, including the `14×5×1` equal-neighbor skyline overlap repro.
+  - Ships ready-to-run samples in `tools/FastEbAfit.DiffHarness/samples/`, including the `14×5×1` equal-neighbor skyline overlap repro and a 1,871-case anonymized real-world e-commerce order corpus (`anonymized-ecommerce-orders.json`, including a real `15×10×10` order shape where `CromulentBisgetti.EB_AFIT` emits two pairwise overlaps while `FastEbAfit` packs with zero overlap).
 
 ### 4. Other Packing Constraints Under Consideration
 - **Stacking / fragile rules:** Per-item `DoNotStackOnTop` (top-layer-only items) or maximum load-bearing weight above an item.

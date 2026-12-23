@@ -331,7 +331,7 @@ internal static class ExactMath
             return false;
         }
 
-        string[] parts = raw.Split(['|', ','], StringSplitOptions.None);
+        string[] parts = raw.Split(new[] { '|', ',' }, StringSplitOptions.None);
         ItemOrientations result = ItemOrientations.None;
         bool sawNone = false;
         bool sawNonZero = false;

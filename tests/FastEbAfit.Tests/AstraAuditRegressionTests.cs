@@ -635,7 +635,7 @@ public sealed class AstraAuditRegressionTests
     [Fact]
     public void Round3_FableM4_ConcurrentMultiThreadedPacking_MatchesSequentialDeterministically()
     {
-        var box32 = new PackingContainerSpec(1, 70m, 40m, 60m);
+        var box32 = new PackingContainerSpec(1, 60m, 40m, 40m);
         var mixedItems = new PackingItemSpec[]
         {
             new(1, 22m, 14m, 9m, 12, ItemOrientations.All),
@@ -653,12 +653,12 @@ public sealed class AstraAuditRegressionTests
         {
             new(1, "S", 30m, 20m, 15m, MaxWeight: 12m),
             new(2, "M", 50m, 35m, 25m, MaxWeight: 25m),
-            new(3, "L", 70m, 40m, 60m, MaxWeight: 35m)
+            new(3, "L", 60m, 40m, 40m, MaxWeight: 35m)
         };
         var multiItems = new WeightedItemSpec[]
         {
-            new(1, 19m, 8m, 12m, 0.46m, 120, ItemOrientations.UprightOnly),
-            new(2, 27m, 20m, 12m, 4.6m, 10, ItemOrientations.All),
+            new(1, 15m, 10m, 8m, 0.5m, 120, ItemOrientations.UprightOnly),
+            new(2, 24m, 18m, 12m, 2.5m, 10, ItemOrientations.All),
             new(3, 24m, 16m, 7m, 1.2m, 8, ItemOrientations.Fixed)
         };
         var multiOpts = new MultiContainerOptions { MaxWeightPerContainer = 35m, EnableBulkOptimization = true };
@@ -1008,6 +1008,65 @@ public sealed class AstraAuditRegressionTests
         }
 
         Assert.Equal(384, checkedEntries);
+    }
+
+    [Theory]
+    [InlineData(1)]           // Exercises Int32 scaled engine
+    [InlineData(1_000_000)]   // Exercises Int64 scaled engine (> Int32 dimension bound)
+    public void RealWorldAnonymizedOrder_15x10x10_ZeroOverlapAndParity(long scaleFactor)
+    {
+        // Anonymized real-world e-commerce order shape where upstream CromulentBisgetti.EB_AFIT
+        // emits two pairwise 3D overlaps (at Z=[5,6]) on 15x10x10 while FastEbAfit packs cleanly.
+        decimal d = scaleFactor;
+        var container = new PackingContainerSpec(3, 15m * d, 10m * d, 10m * d);
+        var items = new PackingItemSpec[]
+        {
+            new(1, 18m * d, 7m * d, 6m * d, 2),
+            new(2, 2.5m * d, 6m * d, 1m * d, 6),
+            new(3, 3m * d, 4m * d, 1m * d, 6),
+            new(4, 3m * d, 6m * d, 2m * d, 4),
+            new(5, 1m * d, 5m * d, 11m * d, 2)
+        };
+
+        var res = FastEbAfitPacker.Pack(in container, items);
+        var countOnly = FastEbAfitPacker.PackCountOnly(in container, items);
+
+        Assert.Equal(18, res.Summary.PackedCount);
+        Assert.Equal(416m * d * d * d, res.Summary.PackedVolume);
+        Assert.Equal(res.Summary.PackedCount, countOnly.PackedCount);
+        Assert.Equal(res.Summary.PackedVolume, countOnly.PackedVolume);
+
+        GeometryTestAssertions.AssertGeometricallyValid(in container, items, res.PackedItems);
+        GeometryTestAssertions.AssertStrictBoundsAndZeroOverlap(in container, res.PackedItems);
+
+        if (scaleFactor == 1)
+        {
+            var cbContainer = new global::CromulentBisgetti.ContainerPacking.Entities.Container(3, 15m, 10m, 10m);
+            var cbItems = items.Select(i => new global::CromulentBisgetti.ContainerPacking.Entities.Item(i.Id, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToList();
+            var adapterRes = FastEbAfit.CromulentBisgetti.FastEbAfitAdapter.Run(cbContainer, cbItems);
+            Assert.Equal(18, adapterRes.PackedItems.Count);
+            GeometryTestAssertions.AssertCromulentResultValid(cbContainer, cbItems, adapterRes);
+        }
+    }
+
+    [Fact]
+    public void RealWorldAnonymizedOrder_15x10x10_DecimalFallback_ZeroOverlap()
+    {
+        decimal d = 1.0000001m; // > 6 decimal places -> exercises Decimal fallback engine
+        var container = new PackingContainerSpec(3, 15m * d, 10m * d, 10m * d);
+        var items = new PackingItemSpec[]
+        {
+            new(1, 18m * d, 7m * d, 6m * d, 2),
+            new(2, 2.5m * d, 6m * d, 1m * d, 6),
+            new(3, 3m * d, 4m * d, 1m * d, 6),
+            new(4, 3m * d, 6m * d, 2m * d, 4),
+            new(5, 1m * d, 5m * d, 11m * d, 2)
+        };
+
+        var res = FastEbAfitPacker.Pack(in container, items);
+        Assert.Equal(18, res.Summary.PackedCount);
+        GeometryTestAssertions.AssertGeometricallyValid(in container, items, res.PackedItems);
+        GeometryTestAssertions.AssertStrictBoundsAndZeroOverlap(in container, res.PackedItems);
     }
 
     private static BigInteger ToExact28(decimal value)

@@ -303,4 +303,53 @@ public sealed class CliAndFuzzBenchTests : IDisposable
         Assert.DoesNotContain("\u001b", output, StringComparison.Ordinal);
         Assert.Contains("Bad?[31mName", output, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BundledSyntheticCartonCorpus_ZeroFastFailuresAndReproducesRefViolations()
+    {
+        string outPath = Path.Combine(_tempDir, "synthetic-corpus-report.json");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int code = HarnessApp.Run(
+            ["--input", SamplePath("anonymized-ecommerce-orders.json"), "--out", outPath],
+            stdout, stderr);
+
+        Assert.Equal(ExitCodes.Success, code);
+        Assert.True(string.IsNullOrWhiteSpace(stderr.ToString()), $"Unexpected stderr: {stderr}");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(outPath));
+        var summary = doc.RootElement.GetProperty("summary");
+        Assert.Equal(720, summary.GetProperty("totalCases").GetInt32());
+        Assert.Equal(718, summary.GetProperty("comparableCases").GetInt32());
+        Assert.Equal(0, summary.GetProperty("fastHardFailures").GetInt32());
+        Assert.Equal(0, summary.GetProperty("fastVolumeLosses").GetInt32());
+        Assert.Equal(0, summary.GetProperty("fastFewerCountAtEqualVolume").GetInt32());
+        Assert.Equal(2, summary.GetProperty("refInvalidTotal").GetInt32());
+        Assert.Equal(0, summary.GetProperty("refExceptionTotal").GetInt32());
+
+        bool foundRefInvalid503 = false;
+        bool foundRefInvalid674 = false;
+        foreach (var c in doc.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            string? name = c.GetProperty("name").GetString();
+            if (name == "SyntheticOrder_0503")
+            {
+                foundRefInvalid503 = true;
+                Assert.Equal("Valid", c.GetProperty("fastStatus").GetString());
+                Assert.Equal("InvalidGeometry", c.GetProperty("referenceStatus").GetString());
+                Assert.Equal("NotComparableRefInvalid", c.GetProperty("outcome").GetString());
+            }
+            else if (name == "SyntheticOrder_0674")
+            {
+                foundRefInvalid674 = true;
+                Assert.Equal("Valid", c.GetProperty("fastStatus").GetString());
+                Assert.Equal("InvalidGeometry", c.GetProperty("referenceStatus").GetString());
+                Assert.Equal("NotComparableRefInvalid", c.GetProperty("outcome").GetString());
+            }
+        }
+
+        Assert.True(foundRefInvalid503, "Expected SyntheticOrder_0503 ref-invalid case in report.");
+        Assert.True(foundRefInvalid674, "Expected SyntheticOrder_0674 ref-invalid case in report.");
+    }
 }

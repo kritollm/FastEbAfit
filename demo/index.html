@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FastEbAfit — Interactive 3D Cartonization Visualizer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2'%3E%3Cpath d='M12 2 3 7v10l9 5 9-5V7l-9-5Z'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3Cpath d='M12 12v10'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- WebGL Viewport -->
+    <div id="viewport">
+      <canvas id="scene-canvas"></canvas>
+      <div id="box-labels-layer" aria-hidden="true"></div>
+
+      <!-- CDN / Runtime Fallback Banner -->
+      <div id="error-banner" class="error-banner hidden" role="alert">
+        <div class="error-banner__icon">!</div>
+        <div class="error-banner__body">
+          <strong id="error-banner-title">Unable to load 3D engine</strong>
+          <p id="error-banner-msg">Three.js could not be loaded from the CDN. Check your internet connection or allow access to cdn.jsdelivr.net, then reload the page.</p>
+        </div>
+        <button id="error-banner-close" class="icon-btn" type="button" title="Dismiss">&times;</button>
+      </div>
+
+      <!-- Hover Raycast Tooltip -->
+      <div id="tooltip" class="tooltip hidden" role="tooltip">
+        <div class="tooltip__header">
+          <span id="tt-sku" class="tooltip__sku"></span>
+          <span id="tt-fragile" class="badge badge--fragile hidden">DO NOT STACK ON TOP</span>
+        </div>
+        <div class="tooltip__grid">
+          <span class="tooltip__label">Container</span>
+          <span id="tt-container" class="tooltip__val"></span>
+          <span class="tooltip__label">Packed Size</span>
+          <span id="tt-dims" class="tooltip__val mono"></span>
+          <span class="tooltip__label">Origin (X,Y,Z)</span>
+          <span id="tt-pos" class="tooltip__val mono"></span>
+          <span class="tooltip__label">Weight</span>
+          <span id="tt-weight" class="tooltip__val mono"></span>
+          <span class="tooltip__label">Orientations</span>
+          <span id="tt-orient" class="tooltip__val"></span>
+        </div>
+      </div>
+
+      <!-- Subtle Toast Notification -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Top Header + Live KPI Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" />
+            <path d="M3 7l9 5 9-5" />
+            <path d="M12 12v10" />
+          </svg>
+        </div>
+        <div class="brand__text">
+          <div class="brand__title">FastEbAfit <span class="brand__ver">3D</span></div>
+          <div class="brand__sub">Sub-millisecond cartonization visualizer</div>
+        </div>
+      </div>
+
+      <div class="kpi-bar" aria-label="Packing KPIs">
+        <div class="kpi">
+          <span class="kpi__label">Pack Time</span>
+          <span id="kpi-time" class="kpi__value mono">—</span>
+        </div>
+        <div class="kpi__sep"></div>
+        <div class="kpi">
+          <span class="kpi__label">Fill Rate</span>
+          <span id="kpi-fill" class="kpi__value mono">—</span>
+        </div>
+        <div class="kpi__sep"></div>
+        <div class="kpi">
+          <span class="kpi__label">Actual / DIM</span>
+          <span id="kpi-weight" class="kpi__value mono">—</span>
+        </div>
+        <div class="kpi__sep"></div>
+        <div class="kpi">
+          <span class="kpi__label">Total Cost</span>
+          <span id="kpi-cost" class="kpi__value mono">—</span>
+        </div>
+        <div class="kpi__sep"></div>
+        <div class="kpi kpi--savings">
+          <span class="kpi__label">vs Baseline</span>
+          <span id="kpi-savings" class="savings-badge mono">—</span>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <span id="mode-pill" class="status-pill status-pill--offline">
+          <span class="status-pill__dot"></span>
+          <span id="mode-pill-text">Offline Preset</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Left Floating Panel: Presets & Live API -->
+    <aside class="panel panel--left">
+      <div class="panel__section">
+        <div class="section-head">
+          <span>Presets</span>
+          <span id="preset-count" class="muted mono">4</span>
+        </div>
+        <div id="preset-list" class="preset-list" role="listbox" aria-label="Packing presets"></div>
+        <p id="preset-desc" class="preset-desc"></p>
+      </div>
+
+      <div class="panel__divider"></div>
+
+      <div class="panel__section">
+        <div class="section-head">
+          <span>Live API Mode</span>
+          <button id="toggle-json-btn" class="link-btn" type="button">Edit JSON</button>
+        </div>
+        <label class="field">
+          <span class="field__label">Endpoint</span>
+          <input id="api-url" class="input mono" type="url" value="http://localhost:5080/v1/cartonize" spellcheck="false" />
+        </label>
+        <div class="btn-row">
+          <button id="optimize-btn" class="btn btn--primary" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
+            </svg>
+            Optimize via Live API
+          </button>
+        </div>
+        <p class="api-note">Zero backend required. Live mode POSTs the request contract above and gracefully falls back if unreachable.</p>
+      </div>
+
+      <div class="panel__divider"></div>
+
+      <div class="panel__section">
+        <div class="section-head"><span>Legend</span></div>
+        <div class="legend">
+          <div class="legend__item"><span class="swatch swatch--standard"></span>Standard item</div>
+          <div class="legend__item"><span class="swatch swatch--fragile"></span>Do not stack on top</div>
+          <div class="legend__item"><span class="swatch swatch--carton"></span>Outer / inner carton</div>
+        </div>
+        <div class="axis-hint mono">
+          <span class="axis-x">X</span> Length ·
+          <span class="axis-y">Y</span> Height ·
+          <span class="axis-z">Z</span> Width
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom Floating Control Dock -->
+    <div class="dock" role="toolbar" aria-label="Playback and camera controls">
+      <button id="play-btn" class="btn btn--icon" type="button" title="Play / Pause packing sequence (Space)" aria-label="Play packing sequence">
+        <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M8 5v14l11-7-11-7Z" />
+        </svg>
+        <svg id="pause-icon" class="hidden" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M6 5h4v14H6zM14 5h4v14h-4z" />
+        </svg>
+      </button>
+
+      <div class="slider-group">
+        <div class="slider-group__meta">
+          <span>Step-by-step packing</span>
+          <span id="step-label" class="mono">0 / 0</span>
+        </div>
+        <input id="step-slider" class="slider" type="range" min="0" max="1" value="1" />
+      </div>
+
+      <div class="dock__sep"></div>
+
+      <button id="explode-btn" class="btn btn--toggle" type="button" aria-pressed="false" title="Toggle exploded view (E)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
+          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+        </svg>
+        Explode
+      </button>
+
+      <button id="reset-cam-btn" class="btn btn--ghost" type="button" title="Reset camera (R)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="btn__icon">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+        Reset
+      </button>
+    </div>
+
+    <!-- Right Collapsible JSON Request Drawer -->
+    <aside id="json-drawer" class="drawer hidden" aria-label="Request JSON editor">
+      <div class="drawer__header">
+        <div>
+          <div class="drawer__title">POST /v1/cartonize Payload</div>
+          <div class="drawer__sub">Edit before calling Live API</div>
+        </div>
+        <button id="close-json-btn" class="icon-btn" type="button" title="Close drawer">&times;</button>
+      </div>
+      <textarea id="json-editor" class="json-editor mono" spellcheck="false"></textarea>
+      <div class="drawer__footer">
+        <button id="reset-json-btn" class="btn btn--ghost" type="button">Reset to Preset</button>
+        <button id="apply-optimize-btn" class="btn btn--primary" type="button">Send to Live API</button>
+      </div>
+    </aside>
+
+    <div class="hint-bar">
+      Drag to rotate · Scroll to zoom · Right-drag to pan · Hover item for details
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

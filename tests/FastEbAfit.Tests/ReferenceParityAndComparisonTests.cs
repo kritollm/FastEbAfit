@@ -37,12 +37,12 @@ public sealed class ReferenceParityAndComparisonTests
     {
         var scenarios = new List<(string Name, Container Box, List<Item> Items)>
         {
-            ("MediumBox_15_Uniform", new Container(1, 70m, 40m, 60m), new List<Item> { new(101, 27m, 20m, 12m, 15) }),
-            ("LargeBox_158_SmallUnits", new Container(2, 70m, 40m, 60m), new List<Item> { new(102, 19m, 8m, 12m, 158) }),
+            ("MediumBox_15_Uniform", new Container(1, 60m, 40m, 40m), new List<Item> { new(101, 24m, 18m, 12m, 15) }),
+            ("LargeBox_158_SmallUnits", new Container(2, 60m, 40m, 40m), new List<Item> { new(102, 15m, 10m, 8m, 158) }),
             ("Pallet_Mixed_5Types", new Container(3, 120m, 80m, 185m), new List<Item>
             {
                 new(201, 24m, 16m, 7m, 3),
-                new(202, 19m, 8m, 12m, 60),
+                new(202, 15m, 10m, 8m, 60),
                 new(203, 66m, 42m, 43m, 2),
                 new(204, 56m, 90m, 10m, 4),
                 new(205, 103m, 47m, 12m, 7)
@@ -142,7 +142,7 @@ public sealed class ReferenceParityAndComparisonTests
     [Fact]
     public void HeadToHeadSpeedAndZeroAllocation_SignificantlyOutperformsReferenceEbAfit()
     {
-        var box = new Container(1, 70m, 40m, 60m);
+        var box = new Container(1, 60m, 40m, 40m);
         var mixedItems = new List<Item>
         {
             new(1, 22m, 14m, 9m, 25),

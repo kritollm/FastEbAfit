@@ -63,11 +63,11 @@ Combine any flags with bitwise OR (`|`) for custom subsets.
 ```csharp
 using FastEbAfit;
 
-var container = new PackingContainerSpec(Id: 1, Length: 70m, Width: 40m, Height: 60m);
+var container = new PackingContainerSpec(Id: 1, Length: 60m, Width: 40m, Height: 40m);
 var items = new[]
 {
     // Dim1=Length(X), Dim2=Width(Z), Dim3=Height(Y/up)
-    new PackingItemSpec(Id: 101, Dim1: 27m, Dim2: 20m, Dim3: 12m, Quantity: 6,
+    new PackingItemSpec(Id: 101, Dim1: 24m, Dim2: 18m, Dim3: 12m, Quantity: 6,
         AllowedOrientations: ItemOrientations.UprightOnly),
     new PackingItemSpec(Id: 102, Dim1: 30m, Dim2: 15m, Dim3: 25m, Quantity: 2,
         AllowedOrientations: ItemOrientations.Fixed)
@@ -82,10 +82,10 @@ PackResult result = FastEbAfitPacker.Pack(in container, items);
 ```csharp
 using FastEbAfit;
 
-var container = new PackingContainerSpec(1, Length: 70m, Width: 40m, Height: 60m);
+var container = new PackingContainerSpec(1, Length: 60m, Width: 40m, Height: 40m);
 ReadOnlySpan<PackingItemSpec> items =
 [
-    new PackingItemSpec(1, 27m, 20m, 12m, Quantity: 15, AllowedOrientations: ItemOrientations.UprightOnly)
+    new PackingItemSpec(1, 24m, 18m, 12m, Quantity: 15, AllowedOrientations: ItemOrientations.UprightOnly)
 ];
 
 // Sweep box templates with 0 B allocation before materializing coordinates
@@ -106,20 +106,20 @@ using FastEbAfit;
 var templates = new ContainerTemplate[]
 {
     new(1, "Standard", Length: 50m, Width: 35m, Height: 30m, MaxWeight: 25m),
-    new(2, "Tall",     Length: 70m, Width: 40m, Height: 60m, MaxWeight: 35m)
+    new(2, "Tall",     Length: 60m, Width: 40m, Height: 40m, MaxWeight: 30m)
 };
 
 var items = new WeightedItemSpec[]
 {
-    new(1, Dim1: 27m, Dim2: 20m, Dim3: 35m, Weight: 4.5m, Quantity: 8,
+    new(1, Dim1: 24m, Dim2: 18m, Dim3: 25m, Weight: 2.5m, Quantity: 8,
         AllowedOrientations: ItemOrientations.UprightOnly),
-    new(2, Dim1: 19m, Dim2: 8m,  Dim3: 12m, Weight: 0.5m, Quantity: 20)
+    new(2, Dim1: 15m, Dim2: 10m, Dim3: 8m,  Weight: 0.5m, Quantity: 20)
 };
 
 MultiContainerPackResult result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
 {
-    MaxWeightPerContainer = 35m,
-    MaxContainers = 50
+    MaxWeightPerContainer = 30m,
+    MaxContainers = 40
 });
 ```
 

@@ -2,11 +2,14 @@
 
 [![CI and NuGet Publish](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml/badge.svg)](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml)
 [![NuGet](https://img.shields.io/nuget/v/FastEbAfit.svg)](https://www.nuget.org/packages/FastEbAfit)
+[![Live 3D Demo](https://img.shields.io/badge/Live_3D_Demo-GitHub_Pages-0ea5e9)](https://kritollm.github.io/FastEbAfit/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, and .NET 10** (NativeAOT & trim compatible).
 
 **17×–48× faster** on small, uniform, and all-unique orders, **~6,000×–38,000× faster** on large multi-SKU shipments, and **~184,000× faster** on homogeneous bulk loads (via `FastEbAfitPacker.Pack` vs. classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`), with **0 bytes** of managed heap allocation on warmed scaled-integer Span hot paths (`≤ 6` decimal places) and equal-or-better packed volume.
+
+![FastEbAfit Benchmarks](docs/assets/benchmarks.svg)
 
 ---
 
@@ -16,6 +19,20 @@ High-performance, zero-allocation **3D EB-AFIT** container and multi-container b
 |---|---|---|
 | **`FastEbAfit`** | *None* | Zero-dependency 3D single-container (`FastEbAfitPacker`) and multi-container (`MultiContainerPacker`) engine. |
 | **`FastEbAfit.CromulentBisgetti`** | `FastEbAfit`, `CromulentBisgetti.ContainerPacking` | Unofficial drop-in `IPackingAlgorithm` adapter for existing `CromulentBisgetti.ContainerPacking` users. |
+
+---
+
+## Interactive 3D WebGL Visualizer
+
+**[Open the Live 3D Demo →](https://kritollm.github.io/FastEbAfit/)** (hosted via GitHub Pages)
+
+Inspect packed boxes, fragile top-only layers, exploded views, step-by-step placement animations, and shipping savings directly in the browser — **zero build step**. Or run it locally:
+
+```bash
+python -m http.server 8080 --directory demo
+```
+
+Open `http://localhost:8080`. It runs **100% offline** out of the box with 4 pre-computed, geometrically verified presets (*Small E-Commerce*, *Fragile Top-Only Glassware*, *Multi-Box Order*, and *Heavy vs DIM Weight*), and also supports an optional configurable HTTP endpoint URL for live visualization against any compatible packing service.
 
 ---
 
@@ -37,18 +54,18 @@ High-performance, zero-allocation **3D EB-AFIT** container and multi-container b
 
 ---
 
-## Quickstart
+## 30-Second Quickstarts
 
 ### 1. Friendly Single-Container API (`FastEbAfit`)
 
 ```csharp
 using FastEbAfit;
 
-var container = new PackingContainerSpec(Id: 1, Length: 70m, Width: 40m, Height: 60m);
+var container = new PackingContainerSpec(Id: 1, Length: 60m, Width: 40m, Height: 40m);
 var items = new[]
 {
-    new PackingItemSpec(Id: 101, Dim1: 27m, Dim2: 20m, Dim3: 12m, Quantity: 10),
-    new PackingItemSpec(Id: 102, Dim1: 19m, Dim2: 8m,  Dim3: 12m, Quantity: 25)
+    new PackingItemSpec(Id: 101, Dim1: 24m, Dim2: 18m, Dim3: 12m, Quantity: 10),
+    new PackingItemSpec(Id: 102, Dim1: 15m, Dim2: 10m, Dim3: 8m,  Quantity: 20)
 };
 
 PackResult result = FastEbAfitPacker.Pack(in container, items);
@@ -62,10 +79,10 @@ Console.WriteLine($"Packed: {result.Summary.PackedCount}/{result.Summary.TotalIt
 ```csharp
 using FastEbAfit;
 
-var container = new PackingContainerSpec(1, 70m, 40m, 60m);
+var container = new PackingContainerSpec(1, 60m, 40m, 40m);
 ReadOnlySpan<PackingItemSpec> items =
 [
-    new PackingItemSpec(1, 27m, 20m, 12m, Quantity: 15)
+    new PackingItemSpec(1, 24m, 18m, 12m, Quantity: 15)
 ];
 
 // Count & volume only (ideal when scanning many candidate box templates)
@@ -85,19 +102,19 @@ var templates = new ContainerTemplate[]
 {
     new(1, "Small",  30m, 20m, 15m),
     new(2, "Medium", 50m, 35m, 25m),
-    new(3, "Large",  70m, 40m, 60m, MaxWeight: 35m)
+    new(3, "Large",  60m, 40m, 40m, MaxWeight: 30m)
 };
 
 var items = new WeightedItemSpec[]
 {
-    new(1, 27m, 20m, 12m, Weight: 4.6m, Quantity: 15),
-    new(2, 19m, 8m,  12m, Weight: 0.46m, Quantity: 40)
+    new(1, 24m, 18m, 12m, Weight: 2.5m, Quantity: 15),
+    new(2, 15m, 10m, 8m,  Weight: 0.5m, Quantity: 40)
 };
 
 var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
 {
-    MaxWeightPerContainer = 35m,
-    MaxContainers = 50
+    MaxWeightPerContainer = 30m,
+    MaxContainers = 40
 });
 ```
 
@@ -110,12 +127,11 @@ Pass `AllowedOrientations` (defaults to `ItemOrientations.All`) on `PackingItemS
 ```csharp
 using FastEbAfit;
 
-// Single-container packing with per-item orientation constraints
-var container = new PackingContainerSpec(Id: 1, Length: 70m, Width: 40m, Height: 60m);
+var container = new PackingContainerSpec(Id: 1, Length: 60m, Width: 40m, Height: 40m);
 var items = new[]
 {
     // "This Side Up": keeps Dim3 (Height) vertical along Y, allowing 0° or 90° horizontal yaw
-    new PackingItemSpec(Id: 101, Dim1: 27m, Dim2: 20m, Dim3: 12m, Quantity: 6,
+    new PackingItemSpec(Id: 101, Dim1: 24m, Dim2: 18m, Dim3: 12m, Quantity: 6,
         AllowedOrientations: ItemOrientations.UprightOnly),
 
     // Locked orientation: Dim1 -> X, Dim2 -> Z, Dim3 -> Y (no rotation)
@@ -127,22 +143,7 @@ var items = new[]
         AllowedOrientations: ItemOrientations.Dim1X_Dim3Z_Dim2Y | ItemOrientations.Dim3X_Dim1Z_Dim2Y)
 };
 
-PackResult singleResult = FastEbAfitPacker.Pack(in container, items);
-
-// Multi-container packing also enforces AllowedOrientations (including bulk, downsizing & oversize)
-var templates = new ContainerTemplate[]
-{
-    new(1, "Standard", 50m, 35m, 30m),
-    new(2, "Tall",     50m, 35m, 55m, MaxWeight: 35m)
-};
-
-var weightedItems = new[]
-{
-    new WeightedItemSpec(Id: 201, Dim1: 25m, Dim2: 20m, Dim3: 40m, Weight: 4.5m, Quantity: 4,
-        AllowedOrientations: ItemOrientations.UprightOnly)
-};
-
-MultiContainerPackResult multiResult = MultiContainerPacker.Pack(weightedItems, templates);
+PackResult result = FastEbAfitPacker.Pack(in container, items);
 ```
 
 ### 5. Drop-In `CromulentBisgetti.ContainerPacking` Adapter (`FastEbAfit.CromulentBisgetti`)
@@ -193,10 +194,10 @@ _Both engines receive steady-state Tier-1 JIT warm-up, input cloning is excluded
 | Unique 20 (`20 SKUs × 1`) | 0.336 ms (17.8 KB) | 0.019 ms (4.1 KB) | 0.0173 ms (**0 B**) | **19.4×** | Zero duplicate collapsing — pure `Int32` SoA + SIMD + 0 B |
 | Unique 50 (`50 SKUs × 1`) | 3.047 ms (39.1 KB) | 0.114 ms (10.0 KB) | 0.1089 ms (**0 B**) | **28.0×** | Zero duplicate collapsing — pure `Int32` SoA + SIMD + 0 B |
 | Medium order (`8 SKUs`, 25 items) | 0.340 ms (13.8 KB) | 0.010 ms (5.1 KB) | 0.0079 ms (**0 B**) | **43.0×** | Typical multi-unit e-commerce shipment |
-| Uniform 15 (`27×20×12`) | 0.029 ms (7.0 KB) | 0.001 ms (3.2 KB) | 0.0006 ms (**0 B**) | **47.5×** | Homogeneous analytical grid fast path |
+| Uniform 15 (single SKU) | 0.029 ms (7.0 KB) | 0.001 ms (3.2 KB) | 0.0006 ms (**0 B**) | **47.5×** | Homogeneous analytical grid fast path |
 | Mixed 160 (`8 SKUs`, 160 items) | 550.568 ms (279.4 KB) | 0.100 ms (31.5 KB) | 0.0926 ms (**0 B**) | **5,945.7×** | General 3D EB-AFIT solver (no grid shortcut) |
 | Pallet Mixed 400 (`10 SKUs × 40`) | 5,696.380 ms (449.2 KB) | 0.167 ms (78.4 KB) | 0.1501 ms (**0 B**) | **37,963.2×** | General 3D EB-AFIT solver, large pallet (`5.7 s → 0.15 ms`) |
-| Bulk 1000 (`19×8×12`) | 3,092.434 ms (255.8 KB) | 0.048 ms (195.6 KB) | 0.0168 ms (**0 B**) | **184,073.5×** | Analytical grid + guillotine plan vs. classic `O(N²)` scans over 1,000 expanded items |
+| Bulk 1000 (small SKU) | 3,092.434 ms (255.8 KB) | 0.048 ms (195.6 KB) | 0.0168 ms (**0 B**) | **184,073.5×** | Analytical grid + guillotine plan vs. classic `O(N²)` scans over 1,000 expanded items |
 
 ### Single-Container Constrained Rotations (`FastEbAfitPacker`, 0-alloc)
 
@@ -208,16 +209,16 @@ _Both engines receive steady-state Tier-1 JIT warm-up, input cloning is excluded
 | Bulk 1000 (`UprightOnly`) | 0.0015 ms (**0 B**) | 0.0007 ms (**0 B**) | 90/1000 (164,160, 97.71%) |
 | Bulk 1000 (`Fixed`) | 0.0010 ms (**0 B**) | 0.0005 ms (**0 B**) | 75/1000 (136,800, 81.43%) |
 
-### `MultiContainerPacker` (8 templates, 35 kg max weight)
+### `MultiContainerPacker` (8 templates, weight-capped)
 
 | Scenario | Median ms | Alloc | Containers |
 |---|---:|---:|---:|
-| Mixed 170 (4 item types, 35 kg) | 0.215 ms | 26.1 KB | 5 |
-| Bulk 1000 (35 kg) | 0.025 ms | 150.6 KB\* | 14 |
-| Scaling 300 (bulk off, 35 kg) | 0.092 ms | 51.7 KB | 43 |
-| Mixed 170 (`UprightOnly`, 35 kg) | 0.130 ms | 26.0 KB | 4 |
-| Mixed 170 (`Fixed`, 35 kg) | 0.106 ms | 26.1 KB | 5 |
-| Bulk 1000 (`UprightOnly`, 35 kg) | 0.020 ms | 150.6 KB\* | 14 |
+| Mixed 170 (4 item types) | 0.215 ms | 26.1 KB | 5 |
+| Bulk 1000 | 0.025 ms | 150.6 KB\* | 14 |
+| Scaling 300 (bulk off) | 0.092 ms | 51.7 KB | 43 |
+| Mixed 170 (`UprightOnly`) | 0.130 ms | 26.0 KB | 4 |
+| Mixed 170 (`Fixed`) | 0.106 ms | 26.1 KB | 5 |
+| Bulk 1000 (`UprightOnly`) | 0.020 ms | 150.6 KB\* | 14 |
 
 _\*Since `v1.2.0`, every emitted bulk container owns an independent `PackedItemPlacement[]` copy (no shared mutable array references across sibling containers), trading ~115 KB of output-array allocation on 14-box bulk orders for strict non-aliasing safety._
 <!-- BENCHMARK_TABLE_END -->
@@ -232,6 +233,10 @@ Evaluating a migration from `CromulentBisgetti.EB_AFIT`? Run the bundled differe
 # Reproduce the 14x5x1 skyline overlap in CromulentBisgetti.EB_AFIT (FastEbAfit: 0 overlaps)
 dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
   --input tools/FastEbAfit.DiffHarness/samples/skyline-overlap-repro.json
+
+# Replay the deterministic synthetic FEFCO/EU standard-carton corpus (12 round EU sizes)
+dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
+  --input tools/FastEbAfit.DiffHarness/samples/anonymized-ecommerce-orders.json
 
 # Compare timing, heap allocations, exact 28-digit geometry & layout diffs on your CSV/JSON
 dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \

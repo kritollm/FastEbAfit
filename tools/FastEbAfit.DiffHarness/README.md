@@ -21,7 +21,11 @@ dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
 dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
   --input tools/FastEbAfit.DiffHarness/samples/warehouse-orders.csv
 
-# 4. Run 100 deterministic randomized trials and export JSON + layout diffs (write to git-ignored artifacts/)
+# 4. Run against the bundled 720-case deterministic synthetic FEFCO/EU carton corpus
+dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
+  --input tools/FastEbAfit.DiffHarness/samples/anonymized-ecommerce-orders.json
+
+# 5. Run 100 deterministic randomized trials and export JSON + layout diffs (write to git-ignored artifacts/)
 dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
   --fuzz 100 --seed 20261219 --dump-layout-diffs --allow-volume-loss --out artifacts/report.json
 ```
@@ -118,3 +122,4 @@ Skyline_14x5x1,14,5,1,2,5,3,1,1,All
 - `skyline-overlap-repro.json`: the `14×5×1` equal-neighbor skyline case where `CromulentBisgetti.EB_AFIT` overlaps items 3 & 4 (`X=[11,14), Y=[0,1), Z=[3,5)`) while `FastEbAfit` passes with zero overlap (exit `0`).
 - `mixed-orders.json`: small mixed order, cubic symmetric container, fractional dimensions, uniform bulk order, and a constrained `UprightOnly`/`Fixed`/custom-mask case.
 - `warehouse-orders.csv`: multi-case CSV combining the `14×5×1` repro, mixed order, uniform bulk, and an `UprightOnly`/`Fixed` order.
+- `anonymized-ecommerce-orders.json`: **720** unique deterministic synthetic packing cases (fixed seed `20261223`, generated across 12 standard round FEFCO/EU carton sizes in cm: `20×15×10`, `25×20×15`, `30×20×15`, `30×25×20`, `35×25×20`, `40×30×20`, `40×30×30`, `45×35×25`, `50×35×25`, `50×40×30`, `60×40×30`, `60×40×40`). Profiles: 140 single-item fits, 240 multi-SKU orders, 140 tight partial fits, 110 fractional decimal orders (1–2 decimal places), and 90 bulk quantity orders (10–40 identical units). Zero `FastEbAfit` failures/volume losses across all 720 cases; `SyntheticOrder_0503` and `SyntheticOrder_0674` reproduce `CromulentBisgetti.EB_AFIT` overlap + out-of-bounds violations while `FastEbAfit` packs both validly.

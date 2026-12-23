@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460" role="img" aria-labelledby="title desc">
+  <title id="title">FastEbAfit vs. CromulentBisgetti.EB_AFIT Benchmarks</title>
+  <desc id="desc">Log-scale speedup bar chart comparing FastEbAfitPacker.Pack (0 B managed heap allocation) against classic decimal-based CromulentBisgetti.EB_AFIT on Release x64 .NET 10, ranging from 17.0x to 184,073.5x.</desc>
+  <defs>
+    <linearGradient id="barGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="55%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barFastGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="badgeGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#064e3b"/>
+      <stop offset="100%" stop-color="#0c4a6e"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer card (looks crisp on both GitHub light & dark themes) -->
+  <rect x="0" y="0" width="920" height="460" rx="16" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="46" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#f0f6fc">FastEbAfit vs. CromulentBisgetti.EB_AFIT</text>
+  <text x="32" y="69" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#8b949e">Speedup (log₁₀ scale) · Release x64, .NET 10 · Identical packed count &amp; volume on every row</text>
+
+  <!-- 0 B Managed Heap Alloc callout badge -->
+  <rect x="708" y="24" width="180" height="50" rx="10" fill="url(#badgeGrad)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="798" y="46" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="19" font-weight="700" fill="#6ee7b7">0 B</text>
+  <text x="798" y="64" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#a7f3d0">Managed Heap Alloc</text>
+
+  <!-- Plot container -->
+  <rect x="24" y="90" width="872" height="318" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Column headers -->
+  <text x="40" y="114" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#8b949e">SCENARIO</text>
+  <text x="278" y="114" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#8b949e">SPEEDUP (LOG₁₀ SCALE)</text>
+  <text x="876" y="114" text-anchor="end" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" fill="#8b949e">FACTOR (REF → FAST)</text>
+
+  <!-- Vertical log10 gridlines: x = 278 to 738 (width = 460, 0..6 decades => 76.67 px/decade) -->
+  <g stroke="#21262d" stroke-width="1">
+    <line x1="278" y1="124" x2="278" y2="378"/>
+    <line x1="354.7" y1="124" x2="354.7" y2="378"/>
+    <line x1="431.3" y1="124" x2="431.3" y2="378"/>
+    <line x1="508.0" y1="124" x2="508.0" y2="378"/>
+    <line x1="584.7" y1="124" x2="584.7" y2="378"/>
+    <line x1="661.3" y1="124" x2="661.3" y2="378"/>
+    <line x1="738" y1="124" x2="738" y2="378"/>
+  </g>
+
+  <!-- Subtle row dividers -->
+  <g stroke="#21262d" stroke-width="0.75">
+    <line x1="36" y1="156" x2="884" y2="156"/>
+    <line x1="36" y1="188" x2="884" y2="188"/>
+    <line x1="36" y1="220" x2="884" y2="220"/>
+    <line x1="36" y1="252" x2="884" y2="252"/>
+    <line x1="36" y1="284" x2="884" y2="284"/>
+    <line x1="36" y1="316" x2="884" y2="316"/>
+    <line x1="36" y1="348" x2="884" y2="348"/>
+  </g>
+
+  <!-- Row 1: Small order (17.0x) -->
+  <text x="40" y="145" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Small order (5 SKUs, 8 items)</text>
+  <rect x="278" y="131" width="94.3" height="18" rx="4" fill="url(#barFastGrad)"/>
+  <text x="876" y="144" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#6ee7b7">17.0×</tspan>  <tspan fill="#8b949e" font-size="10.5">51 µs → 3.0 µs</tspan></text>
+
+  <!-- Row 2: Unique 20 (19.4x) -->
+  <text x="40" y="177" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Unique 20 (20 SKUs × 1)</text>
+  <rect x="278" y="163" width="98.7" height="18" rx="4" fill="url(#barFastGrad)"/>
+  <text x="876" y="176" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#6ee7b7">19.4×</tspan>  <tspan fill="#8b949e" font-size="10.5">0.34 ms → 17 µs</tspan></text>
+
+  <!-- Row 3: Unique 50 (28.0x) -->
+  <text x="40" y="209" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Unique 50 (50 SKUs × 1)</text>
+  <rect x="278" y="195" width="111.0" height="18" rx="4" fill="url(#barFastGrad)"/>
+  <text x="876" y="208" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#6ee7b7">28.0×</tspan>  <tspan fill="#8b949e" font-size="10.5">3.0 ms → 0.11 ms</tspan></text>
+
+  <!-- Row 4: Medium order (43.0x) -->
+  <text x="40" y="241" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Medium order (8 SKUs, 25 items)</text>
+  <rect x="278" y="227" width="125.2" height="18" rx="4" fill="url(#barFastGrad)"/>
+  <text x="876" y="240" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#6ee7b7">43.0×</tspan>  <tspan fill="#8b949e" font-size="10.5">0.34 ms → 7.9 µs</tspan></text>
+
+  <!-- Row 5: Uniform 15 (47.5x) -->
+  <text x="40" y="273" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Uniform 15 (single SKU)</text>
+  <rect x="278" y="259" width="128.5" height="18" rx="4" fill="url(#barGrad)"/>
+  <text x="876" y="272" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#5eead4">47.5×</tspan>  <tspan fill="#8b949e" font-size="10.5">29 µs → 0.6 µs</tspan></text>
+
+  <!-- Row 6: Mixed 160 (5,945.7x) -->
+  <text x="40" y="305" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Mixed 160 (8 SKUs, 160 items)</text>
+  <rect x="278" y="291" width="289.4" height="18" rx="4" fill="url(#barGrad)"/>
+  <text x="876" y="304" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#38bdf8">5,945.7×</tspan>  <tspan fill="#8b949e" font-size="10.5">551 ms → 0.09 ms</tspan></text>
+
+  <!-- Row 7: Pallet Mixed 400 (37,963.2x) -->
+  <text x="40" y="337" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#e6edf3">Pallet Mixed 400 (10 SKUs × 40)</text>
+  <rect x="278" y="323" width="351.1" height="18" rx="4" fill="url(#barGrad)"/>
+  <text x="876" y="336" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#38bdf8">37,963.2×</tspan>  <tspan fill="#8b949e" font-size="10.5">5.7 s → 0.15 ms</tspan></text>
+
+  <!-- Row 8: Bulk 1000 (184,073.5x) -->
+  <text x="40" y="369" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#f0f6fc">Bulk 1000 (small SKU) *</text>
+  <rect x="278" y="355" width="403.6" height="18" rx="4" fill="url(#barGrad)"/>
+  <text x="876" y="368" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" fill="#e6edf3"><tspan font-weight="700" fill="#7dd3fc">184,073.5×</tspan>  <tspan fill="#8b949e" font-size="10.5">3.1 s → 16.8 µs</tspan></text>
+
+  <!-- X-axis tick labels -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#8b949e" text-anchor="middle">
+    <text x="278" y="395">1×</text>
+    <text x="354.7" y="395">10×</text>
+    <text x="431.3" y="395">100×</text>
+    <text x="508.0" y="395">1k×</text>
+    <text x="584.7" y="395">10k×</text>
+    <text x="661.3" y="395">100k×</text>
+    <text x="738" y="395">1M×</text>
+  </g>
+
+  <!-- Footer legend & note -->
+  <rect x="32" y="424" width="12" height="10" rx="2" fill="url(#barGrad)"/>
+  <text x="50" y="433" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#8b949e">FastEbAfitPacker.Pack (Span&lt;T&gt;, 0 B alloc)</text>
+  <text x="888" y="433" text-anchor="end" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11" fill="#8b949e">* Homogeneous analytical grid fast path · General 3D solver: 5,946×–37,963×</text>
+</svg>

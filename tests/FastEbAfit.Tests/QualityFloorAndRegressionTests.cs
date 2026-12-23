@@ -14,7 +14,7 @@ namespace FastEbAfit.Tests;
 /// </summary>
 public sealed class QualityFloorAndRegressionTests
 {
-    private static readonly PackingContainerSpec BenchBox = new(1, 70m, 40m, 60m);
+    private static readonly PackingContainerSpec BenchBox = new(1, 60m, 40m, 40m);
 
     private static readonly PackingItemSpec[] Mixed160Base =
     [
@@ -24,7 +24,7 @@ public sealed class QualityFloorAndRegressionTests
         new(4, 28m, 19m, 11m, 12),
         new(5, 11m, 9m, 5m, 35),
         new(6, 24m, 16m, 7m, 6),
-        new(7, 19m, 8m, 12m, 8),
+        new(7, 15m, 10m, 8m, 8),
         new(8, 30m, 20m, 10m, 4)
     ];
 
@@ -35,7 +35,7 @@ public sealed class QualityFloorAndRegressionTests
         new(3, "S3", 40m, 30m, 20m),
         new(4, "M1", 50m, 35m, 25m),
         new(5, "M2", 60m, 40m, 30m),
-        new(6, "L1", 70m, 40m, 60m),
+        new(6, "L1", 60m, 40m, 40m),
         new(7, "L2", 80m, 60m, 50m),
         new(8, "Pallet", 120m, 80m, 180m)
     ];
@@ -43,7 +43,7 @@ public sealed class QualityFloorAndRegressionTests
     private static readonly WeightedItemSpec[] Mixed170Base =
     [
         new(1, 24m, 16m, 7m, 0.25m, 4),
-        new(2, 19m, 8m, 12m, 0.46m, 155),
+        new(2, 15m, 10m, 8m, 0.5m, 155),
         new(3, 55m, 35m, 22m, 8.50m, 4),
         new(4, 48m, 32m, 14m, 4.20m, 7)
     ];
@@ -65,14 +65,14 @@ public sealed class QualityFloorAndRegressionTests
 
         var scenarios = new (string Name, PackingItemSpec[] Items, decimal V110MinVolume, int V110MinCount)[]
         {
-            ("Uniform15_All", [new PackingItemSpec(1, 27m, 20m, 12m, 15)], 97200m, 15),
-            ("Mixed160_All", Mixed160Base, 160965m, 88),
-            ("Mixed160_UprightOnly", Mixed160Base.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), 146541m, 100),
-            ("Mixed160_Fixed", Mixed160Base.Select(i => i with { AllowedOrientations = ItemOrientations.Fixed }).ToArray(), 141036m, 107),
-            ("Mixed160_MixedMasks", Mixed160Base.Select((item, idx) => item with { AllowedOrientations = mixedMaskPalette[idx % mixedMaskPalette.Length] }).ToArray(), 149157m, 97),
-            ("Bulk1000_All", [new PackingItemSpec(1, 19m, 8m, 12m, 1000)], 164160m, 90),
-            ("Bulk1000_UprightOnly", [new PackingItemSpec(1, 19m, 8m, 12m, 1000, ItemOrientations.UprightOnly)], 164160m, 90),
-            ("Bulk1000_Fixed", [new PackingItemSpec(1, 19m, 8m, 12m, 1000, ItemOrientations.Fixed)], 136800m, 75)
+            ("Uniform15_All", [new PackingItemSpec(1, 24m, 18m, 12m, 15)], 72576m, 14),
+            ("Mixed160_All", Mixed160Base, 92100m, 81),
+            ("Mixed160_UprightOnly", Mixed160Base.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), 88968m, 75),
+            ("Mixed160_Fixed", Mixed160Base.Select(i => i with { AllowedOrientations = ItemOrientations.Fixed }).ToArray(), 88044m, 54),
+            ("Mixed160_MixedMasks", Mixed160Base.Select((item, idx) => item with { AllowedOrientations = mixedMaskPalette[idx % mixedMaskPalette.Length] }).ToArray(), 90810m, 76),
+            ("Bulk1000_All", [new PackingItemSpec(1, 15m, 10m, 8m, 1000)], 96000m, 80),
+            ("Bulk1000_UprightOnly", [new PackingItemSpec(1, 15m, 10m, 8m, 1000, ItemOrientations.UprightOnly)], 96000m, 80),
+            ("Bulk1000_Fixed", [new PackingItemSpec(1, 15m, 10m, 8m, 1000, ItemOrientations.Fixed)], 96000m, 80)
         };
 
         var placements = new PackedItemPlacement[1024];
@@ -138,17 +138,17 @@ public sealed class QualityFloorAndRegressionTests
     [Fact]
     public void BenchmarkScenarios_MultiContainer_MeetOrExceedV110QualityFloor_AndNonAliasing()
     {
-        var bulk1000 = new WeightedItemSpec[] { new(1, 19m, 8m, 12m, 0.46m, 1000) };
-        var scaling300 = new WeightedItemSpec[] { new(1, 27m, 20m, 12m, 4.60m, 300) };
+        var bulk1000 = new WeightedItemSpec[] { new(1, 15m, 10m, 8m, 0.5m, 1000) };
+        var scaling300 = new WeightedItemSpec[] { new(1, 24m, 18m, 12m, 2.5m, 300) };
 
         var scenarios = new (string Name, WeightedItemSpec[] Items, MultiContainerOptions Opts, int V110MaxContainers, decimal V110MaxBoxVol)[]
         {
             ("Mixed170_All", Mixed170Base, new MultiContainerOptions { MaxWeightPerContainer = 35m }, 5, 787750m),
-            ("Bulk1000_All", bulk1000, new MultiContainerOptions { MaxWeightPerContainer = 35m }, 14, 2227750m),
+            ("Bulk1000_All", bulk1000, new MultiContainerOptions { MaxWeightPerContainer = 35m }, 15, 2227750m),
             ("Scaling300_NoBulk", scaling300, new MultiContainerOptions { MaxWeightPerContainer = 35m, EnableBulkOptimization = false }, 43, 3096000m),
-            ("Mixed170_UprightOnly", Mixed170Base.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), new MultiContainerOptions { MaxWeightPerContainer = 35m }, 4, 816000m),
+            ("Mixed170_UprightOnly", Mixed170Base.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), new MultiContainerOptions { MaxWeightPerContainer = 35m }, 5, 816000m),
             ("Mixed170_Fixed", Mixed170Base.Select(i => i with { AllowedOrientations = ItemOrientations.Fixed }).ToArray(), new MultiContainerOptions { MaxWeightPerContainer = 35m }, 5, 2616000m),
-            ("Bulk1000_UprightOnly", bulk1000.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), new MultiContainerOptions { MaxWeightPerContainer = 35m }, 14, 2227750m)
+            ("Bulk1000_UprightOnly", bulk1000.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray(), new MultiContainerOptions { MaxWeightPerContainer = 35m }, 15, 2227750m)
         };
 
         var poisonItems = new WeightedItemSpec[]
@@ -228,26 +228,26 @@ public sealed class QualityFloorAndRegressionTests
         (true, 13, 297000m),
         (true, 4, 576000m),
         (true, 11, 148750m), // Exact v1.1.0 IntroSort value; Case 2 asserts the explicit determinism trade-off separately below.
-        (true, 4, 576000m),
+        (true, 4, 792000m),
         (true, 4, 133125m),
         (true, 4, 84375m),
         (true, 2, 648000m),
         (true, 2, 1752000m),
-        (true, 3, 504000m),
-        (true, 6, 1008000m),
+        (true, 3, 720000m),
+        (true, 8, 1056000m),
         (false, 2, 336000m),
         (false, 2, 1350000m),
         (false, 2, 211750m),
         (false, 1, 72000m),
         (true, 2, 283750m),
-        (true, 9, 1137000m),
-        (true, 26, 4147750m),
-        (true, 1, 168000m),
-        (true, 26, 393000m),
+        (true, 10, 753500m),
+        (true, 26, 2419750m),
+        (true, 1, 96000m),
+        (true, 26, 465000m),
         (true, 4, 81000m),
-        (true, 2, 408000m),
+        (true, 2, 480000m),
         (true, 13, 321500m),
-        (true, 7, 7320000m),
+        (true, 8, 7219750m),
         (true, 1, 1728000m)
     ];
 
@@ -444,7 +444,7 @@ public sealed class QualityFloorAndRegressionTests
         // multi-container packing for otherItems + bulk remainder must still receive its full remaining budget.
         var items = new WeightedItemSpec[]
         {
-            new(1, 19m, 8m, 12m, Weight: 0.46m, Quantity: 600, ItemOrientations.All),  // 7 full boxes (532) + 68 rem
+            new(1, 15m, 10m, 8m, Weight: 0.5m, Quantity: 600, ItemOrientations.All),  // 7 full boxes (532) + 68 rem
             new(2, 55m, 35m, 22m, Weight: 8.50m, Quantity: 4, ItemOrientations.All),   // large other items
             new(3, 48m, 32m, 14m, Weight: 4.20m, Quantity: 7, ItemOrientations.All)
         };
@@ -813,7 +813,7 @@ public sealed class QualityFloorAndRegressionTests
 
         // 10: MaxContainers exceeded mid-bulk
         cases.Add(("MaxContainers_ExceededBulk",
-            [new(1, 19m, 8m, 12m, 0.46m, 300, ItemOrientations.All)],
+            [new(1, 15m, 10m, 8m, 0.5m, 300, ItemOrientations.All)],
             BenchTemplates,
             new MultiContainerOptions { MaxWeightPerContainer = 35m, EnableBulkOptimization = true, MaxContainers = 2 }));
 

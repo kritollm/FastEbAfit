@@ -124,10 +124,10 @@ public sealed class MultiContainerPackerTests
     [Fact]
     public void BulkOptimization_PassACeilingAndPassBFallback_ProduceValidOptimalContainers()
     {
-        // Pass A scenario: 1000 light units, weight cap forces 76 per box -> selects tightest box hitting 76
+        // Pass A scenario: 1000 light units, weight cap forces 70 per box (0.5m * 70 = 35m) -> selects tightest box hitting 70
         var itemsPassA = new List<WeightedItemSpec>
         {
-            new(1, 19m, 8m, 12m, Weight: 0.46m, Quantity: 1000)
+            new(1, 15m, 10m, 8m, Weight: 0.5m, Quantity: 1000)
         };
         var options = new MultiContainerOptions
         {
@@ -137,7 +137,7 @@ public sealed class MultiContainerPackerTests
 
         var passAResult = MultiContainerPacker.Pack(itemsPassA, StandardTemplates, options);
         Assert.True(passAResult.IsSuccessful);
-        Assert.Equal(14, passAResult.Containers.Count); // ceil(1000 / 76) = 14
+        Assert.Equal(15, passAResult.Containers.Count); // ceil(1000 / 70) = 15
         Assert.All(passAResult.Containers, c => Assert.True(c.TotalWeight <= 35m));
         AssertAllContainersValid(itemsPassA, passAResult);
 
@@ -394,7 +394,7 @@ public sealed class MultiContainerPackerTests
         };
         var items = new List<WeightedItemSpec>
         {
-            new(1, 19m, 8m, 12m, Weight: 0.46m, Quantity: 95),
+            new(1, 15m, 10m, 8m, Weight: 0.5m, Quantity: 95),
             new(2, 30m, 20m, 12m, Weight: 6.5m, Quantity: 4),
             new(3, 12m, 10m, 8m, Weight: 1.2m, Quantity: 7)
         };

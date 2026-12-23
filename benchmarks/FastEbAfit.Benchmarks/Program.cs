@@ -54,11 +54,11 @@ public class SingleContainerBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        _box = new Container(1, 70m, 40m, 60m);
-        _boxSpec = new PackingContainerSpec(1, 70m, 40m, 60m);
+        _box = new Container(1, 60m, 40m, 40m);
+        _boxSpec = new PackingContainerSpec(1, 60m, 40m, 40m);
 
-        _uniform15Items = [new Item(1, 27m, 20m, 12m, 15)];
-        _uniform15Specs = [new PackingItemSpec(1, 27m, 20m, 12m, 15)];
+        _uniform15Items = [new Item(1, 24m, 18m, 12m, 15)];
+        _uniform15Specs = [new PackingItemSpec(1, 24m, 18m, 12m, 15)];
 
         _unique50Items = CreateUnique50Items();
         _unique50Specs = _unique50Items.Select(i => new PackingItemSpec(i.ID, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToArray();
@@ -71,17 +71,17 @@ public class SingleContainerBenchmarks
             new Item(4, 28m, 19m, 11m, 12),
             new Item(5, 11m, 9m, 5m, 35),
             new Item(6, 24m, 16m, 7m, 6),
-            new Item(7, 19m, 8m, 12m, 8),
+            new Item(7, 15m, 10m, 8m, 8),
             new Item(8, 30m, 20m, 10m, 4)
         ];
         _mixed160Specs = _mixed160Items.Select(i => new PackingItemSpec(i.ID, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToArray();
         _mixed160UprightSpecs = _mixed160Specs.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray();
         _mixed160FixedSpecs = _mixed160Specs.Select(i => i with { AllowedOrientations = ItemOrientations.Fixed }).ToArray();
 
-        _bulk1000Items = [new Item(1, 19m, 8m, 12m, 1000)];
-        _bulk1000Specs = [new PackingItemSpec(1, 19m, 8m, 12m, 1000)];
-        _bulk1000UprightSpecs = [new PackingItemSpec(1, 19m, 8m, 12m, 1000, ItemOrientations.UprightOnly)];
-        _bulk1000FixedSpecs = [new PackingItemSpec(1, 19m, 8m, 12m, 1000, ItemOrientations.Fixed)];
+        _bulk1000Items = [new Item(1, 15m, 10m, 8m, 1000)];
+        _bulk1000Specs = [new PackingItemSpec(1, 15m, 10m, 8m, 1000)];
+        _bulk1000UprightSpecs = [new PackingItemSpec(1, 15m, 10m, 8m, 1000, ItemOrientations.UprightOnly)];
+        _bulk1000FixedSpecs = [new PackingItemSpec(1, 15m, 10m, 8m, 1000, ItemOrientations.Fixed)];
 
         _placementBuffer = new PackedItemPlacement[1024];
     }
@@ -173,7 +173,7 @@ public class MultiContainerBenchmarks
             new(3, "S3", 40m, 30m, 20m),
             new(4, "M1", 50m, 35m, 25m),
             new(5, "M2", 60m, 40m, 30m),
-            new(6, "L1", 70m, 40m, 60m),
+            new(6, "L1", 60m, 40m, 40m),
             new(7, "L2", 80m, 60m, 50m),
             new(8, "Pallet", 120m, 80m, 180m)
         ];
@@ -181,15 +181,15 @@ public class MultiContainerBenchmarks
         _mixed170 =
         [
             new(1, 24m, 16m, 7m, 0.25m, 4),
-            new(2, 19m, 8m, 12m, 0.46m, 155),
+            new(2, 15m, 10m, 8m, 0.5m, 155),
             new(3, 55m, 35m, 22m, 8.50m, 4),
             new(4, 48m, 32m, 14m, 4.20m, 7)
         ];
         _mixed170Upright = _mixed170.Select(i => i with { AllowedOrientations = ItemOrientations.UprightOnly }).ToArray();
         _mixed170Fixed = _mixed170.Select(i => i with { AllowedOrientations = ItemOrientations.Fixed }).ToArray();
 
-        _bulk1000 = [new(1, 19m, 8m, 12m, 0.46m, 1000)];
-        _scaling300NoBulk = [new(1, 27m, 20m, 12m, 4.60m, 300)];
+        _bulk1000 = [new(1, 15m, 10m, 8m, 0.5m, 1000)];
+        _scaling300NoBulk = [new(1, 24m, 18m, 12m, 2.5m, 300)];
     }
 
     [Benchmark]
@@ -220,8 +220,8 @@ internal static class QuickRunner
         Console.WriteLine("Running Quick Release Benchmark (CromulentBisgetti.EB_AFIT vs FastEbAfit)...");
         Console.WriteLine();
 
-        var box = new Container(1, 70m, 40m, 60m);
-        var boxSpec = new PackingContainerSpec(1, 70m, 40m, 60m);
+        var box = new Container(1, 60m, 40m, 40m);
+        var boxSpec = new PackingContainerSpec(1, 60m, 40m, 40m);
         var buffer = new PackedItemPlacement[1024];
 
         var smallBox = new Container(2, 50m, 35m, 25m);
@@ -249,8 +249,8 @@ internal static class QuickRunner
         };
         var mediumOrderSpecs = mediumOrder.Select(i => new PackingItemSpec(i.ID, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToArray();
 
-        var uniform15 = new List<Item> { new(1, 27m, 20m, 12m, 15) };
-        var uniform15Specs = new[] { new PackingItemSpec(1, 27m, 20m, 12m, 15) };
+        var uniform15 = new List<Item> { new(1, 24m, 18m, 12m, 15) };
+        var uniform15Specs = new[] { new PackingItemSpec(1, 24m, 18m, 12m, 15) };
 
         var unique20 = SingleContainerBenchmarks.CreateUniqueItems(20);
         var unique20Specs = unique20.Select(i => new PackingItemSpec(i.ID, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToArray();
@@ -283,13 +283,13 @@ internal static class QuickRunner
             new(4, 28m, 19m, 11m, 12),
             new(5, 11m, 9m, 5m, 35),
             new(6, 24m, 16m, 7m, 6),
-            new(7, 19m, 8m, 12m, 8),
+            new(7, 15m, 10m, 8m, 8),
             new(8, 30m, 20m, 10m, 4)
         };
         var mixed160Specs = mixed160.Select(i => new PackingItemSpec(i.ID, i.Dim1, i.Dim2, i.Dim3, i.Quantity)).ToArray();
 
-        var bulk1000 = new List<Item> { new(1, 19m, 8m, 12m, 1000) };
-        var bulk1000Specs = new[] { new PackingItemSpec(1, 19m, 8m, 12m, 1000) };
+        var bulk1000 = new List<Item> { new(1, 15m, 10m, 8m, 1000) };
+        var bulk1000Specs = new[] { new PackingItemSpec(1, 15m, 10m, 8m, 1000) };
 
         // Pre-warm Tier-1 Dynamic PGO for both engines before Row 1 so neither engine is penalized by Tier-0 JIT
         for (int w = 0; w < 200; w++)
@@ -360,7 +360,7 @@ internal static class QuickRunner
             new(3, "S3", 40m, 30m, 20m),
             new(4, "M1", 50m, 35m, 25m),
             new(5, "M2", 60m, 40m, 30m),
-            new(6, "L1", 70m, 40m, 60m),
+            new(6, "L1", 60m, 40m, 40m),
             new(7, "L2", 80m, 60m, 50m),
             new(8, "Pallet", 120m, 80m, 180m)
         };
@@ -368,12 +368,12 @@ internal static class QuickRunner
         WeightedItemSpec[] mixed170Multi =
         [
             new(1, 24m, 16m, 7m, 0.25m, 4),
-            new(2, 19m, 8m, 12m, 0.46m, 155),
+            new(2, 15m, 10m, 8m, 0.5m, 155),
             new(3, 55m, 35m, 22m, 8.50m, 4),
             new(4, 48m, 32m, 14m, 4.20m, 7)
         ];
-        WeightedItemSpec[] bulk1000Multi = [new(1, 19m, 8m, 12m, 0.46m, 1000)];
-        WeightedItemSpec[] scaling300Multi = [new(1, 27m, 20m, 12m, 4.60m, 300)];
+        WeightedItemSpec[] bulk1000Multi = [new(1, 15m, 10m, 8m, 0.5m, 1000)];
+        WeightedItemSpec[] scaling300Multi = [new(1, 24m, 18m, 12m, 2.5m, 300)];
 
         MeasureMulti("Mixed 170 (4 types, 35kg)",
             mixed170Multi,
