@@ -178,7 +178,6 @@ function updateKpis(resp) {
 }
 
 function renderPresetList() {
-  els.presetCount.textContent = String(PRESETS.length);
   els.presetList.innerHTML = "";
   PRESETS.forEach((preset) => {
     const btn = document.createElement("button");
