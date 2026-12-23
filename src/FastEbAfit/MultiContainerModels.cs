@@ -1,6 +1,7 @@
 #nullable enable
 
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace FastEbAfit;
 
@@ -60,6 +61,7 @@ public sealed record ContainerTemplate
     /// <param name="Height">Container height in the canonical orientation.</param>
     /// <param name="MaxWeight">Optional maximum weight capacity for this template.</param>
     /// <param name="AllowedOrientations">Permitted 3D orientations for this container template.</param>
+    [JsonConstructor]
     public ContainerTemplate(
         int Id,
         string Name,
@@ -368,6 +370,7 @@ public sealed record PackedContainer
     /// <summary>
     /// Initializes a packed container with an explicit <paramref name="ContainerOrientation"/>.
     /// </summary>
+    [JsonConstructor]
     public PackedContainer(
         ContainerTemplate? Template,
         decimal Length,

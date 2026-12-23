@@ -1731,6 +1731,8 @@ public static class MultiContainerPacker
                 containers.EnsureCapacity(startContainerCount + estContainers);
             }
 
+            Span<ItemOrientations> weightOrients = stackalloc ItemOrientations[6];
+
             while (remainingTotalUnits > 0 && containers.Count < maxTotalContainers)
             {
                 decimal maxA = 0m, maxB = 0m, maxC = 0m;
@@ -2055,167 +2057,181 @@ public static class MultiContainerPacker
                         }
                         else
                         {
-                            int written;
-                            var summary = minRequiredVol > 0m
-                                ? FastEbAfitPacker.PackWithMinVolume(in cSpec, candSpan, placementsBuf.AsSpan(0, candUnits), minRequiredVol, out written)
-                                : FastEbAfitPacker.Pack(in cSpec, candSpan, placementsBuf.AsSpan(0, candUnits), out written);
-                            if (written == 0)
+                            // When a template permits multiple orientations under a weight cap, evaluate each distinct
+                            // container orientation independently so a higher-volume overweight orientation cannot hide
+                            // a feasible weight-compliant orientation (e.g., Fixed vs Yaw).
+                            int weightOrientCount;
+                            ItemOrientations tmplNormOrient = OrientationMath.Normalize(ti.Template.AllowedOrientations);
+                            if (tmplNormOrient == ItemOrientations.Fixed)
                             {
-                                continue;
-                            }
-
-                            decimal sumWeight = 0m;
-                            bool sumOverflowed = false;
-                            bool anyHighPrecPlaced = NeedsExactDecimalWeight(ti.EffectiveMaxWeight);
-                            for (int i = 0; i < written; i++)
-                            {
-                                decimal w = groups[placementsBuf[i].Id].Weight;
-                                if (NeedsExactDecimalWeight(w)) anyHighPrecPlaced = true;
-                                if (w > decimal.MaxValue - sumWeight)
-                                {
-                                    sumOverflowed = true;
-                                    sumWeight = decimal.MaxValue;
-                                }
-                                else
-                                {
-                                    sumWeight += w;
-                                }
-                            }
-
-                            bool withinCap = !sumOverflowed
-                                && (anyHighPrecPlaced
-                                    ? IsPlacementsWeightWithinCapExact(placementsBuf, written, groups, ti.EffectiveMaxWeight)
-                                    : sumWeight <= ti.EffectiveMaxWeight);
-
-                            if (withinCap)
-                            {
-                                if (sumWeight > ti.EffectiveMaxWeight)
-                                {
-                                    sumWeight = ti.EffectiveMaxWeight;
-                                }
-                                decimal util = ti.Volume > 0m ? (summary.PackedVolume / ti.Volume) * 100m : 0m;
-                                bool better = written > bestPackedCount
-                                    || (written == bestPackedCount && util > bestUtilization + 0.01m);
-
-                                if (better)
-                                {
-                                    bestTemplateIdx = t;
-                                    bestContainerOrientation = summary.ContainerOrientation;
-                                    bestPackedCount = written;
-                                    bestUtilization = util;
-                                    bestWeight = sumWeight;
-                                    Array.Copy(placementsBuf, 0, bestPlacementsBuf, 0, written);
-                                    for (int i = 0; i < written; i++)
-                                    {
-                                        bestGroupIdxBuf[i] = placementsBuf[i].Id;
-                                    }
-                                    hasBestPlacements = true;
-                                }
+                                weightOrients[0] = ItemOrientations.Fixed;
+                                weightOrientCount = 1;
                             }
                             else
                             {
-                                // Trim heaviest items greedily until weight <= EffectiveMaxWeight (zero-alloc deterministic sort)
-                                for (int i = 0; i < written; i++)
+                                bool allCandYawSym = true;
+                                for (int i = 0; i < candGroupCount; i++)
                                 {
-                                    trimEntriesBuf[i] = new TrimEntry(groups[placementsBuf[i].Id].Weight, i);
-                                }
-                                trimEntriesBuf.AsSpan(0, written).Sort();
-
-                                int keptCount = 0;
-                                decimal keptWeight = 0m;
-                                decimal keptVol = 0m;
-                                decimal trimMaxA = 0m, trimMaxB = 0m, trimMaxC = 0m;
-                                bool trimAllFree = true;
-
-                                for (int k = 0; k < written; k++)
-                                {
-                                    int pos = trimEntriesBuf[k].Pos;
-                                    ref readonly var grp = ref groups[placementsBuf[pos].Id];
-                                    bool fitsTrimWeight = anyHighPrecPlaced
-                                        ? IsCandidateTrimWeightWithinCapExact(tempKeptPosBuf, keptCount, placementsBuf, grp.Weight, groups, ti.EffectiveMaxWeight)
-                                        : grp.Weight <= ti.EffectiveMaxWeight - keptWeight;
-                                    if (fitsTrimWeight)
+                                    if (!OrientationMath.IsHorizontalYawSymmetric(candSpan[i].AllowedOrientations))
                                     {
-                                        tempKeptPosBuf[keptCount++] = pos;
-                                        keptWeight = SaturatingAddMulDecimal(keptWeight, grp.Weight, 1);
-                                        if (keptWeight > ti.EffectiveMaxWeight) keptWeight = ti.EffectiveMaxWeight;
-                                        keptVol += grp.Volume;
-                                        if (grp.SortedA > trimMaxA) trimMaxA = grp.SortedA;
-                                        if (grp.SortedB > trimMaxB) trimMaxB = grp.SortedB;
-                                        if (grp.SortedC > trimMaxC) trimMaxC = grp.SortedC;
-                                        if (grp.AllowedOrientations != ItemOrientations.All)
-                                        {
-                                            trimAllFree = false;
-                                        }
+                                        allCandYawSym = false;
+                                        break;
                                     }
                                 }
+                                weightOrientCount = OrientationMath.GetDistinctContainerOrientations(
+                                    ti.Template.Length,
+                                    ti.Template.Width,
+                                    ti.Template.Height,
+                                    tmplNormOrient,
+                                    allCandYawSym,
+                                    weightOrients);
+                                if (weightOrientCount == 0)
+                                {
+                                    continue;
+                                }
+                            }
 
-                                if (keptCount == 0 || keptCount < bestPackedCount)
+                            for (int wo = 0; wo < weightOrientCount; wo++)
+                            {
+                                ItemOrientations curOrient = weightOrients[wo];
+                                PackingContainerSpec evalSpec;
+                                if (weightOrientCount == 1 && tmplNormOrient == ItemOrientations.Fixed)
+                                {
+                                    evalSpec = cSpec;
+                                }
+                                else
+                                {
+                                    OrientationMath.GetEffectiveContainerDimensions(
+                                        ti.Template.Length,
+                                        ti.Template.Width,
+                                        ti.Template.Height,
+                                        curOrient,
+                                        out decimal effL,
+                                        out decimal effW,
+                                        out decimal effH);
+                                    evalSpec = new PackingContainerSpec(ti.Template.Id, effL, effW, effH, ItemOrientations.Fixed);
+                                }
+
+                                int written;
+                                var summary = minRequiredVol > 0m
+                                    ? FastEbAfitPacker.PackWithMinVolume(in evalSpec, candSpan, placementsBuf.AsSpan(0, candUnits), minRequiredVol, out written)
+                                    : FastEbAfitPacker.Pack(in evalSpec, candSpan, placementsBuf.AsSpan(0, candUnits), out written);
+                                if (written == 0)
                                 {
                                     continue;
                                 }
 
-                                decimal chosenUtil = ti.Volume > 0m ? (keptVol / ti.Volume) * 100m : 0m;
-                                bool downsized = false;
+                                ItemOrientations chosenOrient = weightOrientCount == 1 && tmplNormOrient == ItemOrientations.Fixed
+                                    ? summary.ContainerOrientation
+                                    : curOrient;
 
-                                if (options.DownsizeWeightTrimmedContainers && keptCount < written)
+                                decimal sumWeight = 0m;
+                                bool sumOverflowed = false;
+                                bool anyHighPrecPlaced = NeedsExactDecimalWeight(ti.EffectiveMaxWeight);
+                                for (int i = 0; i < written; i++)
                                 {
-                                    decimal minBeatUtil = (keptCount == bestPackedCount && bestPackedCount > 0)
-                                        ? bestUtilization + 0.01m
-                                        : -1m;
-
-                                    // Build grouped trimmed specs once (only if at least one smaller template is eligible)
-                                    bool anySmallerEligible = false;
-                                    for (int s = 0; s < t; s++)
+                                    decimal w = groups[placementsBuf[i].Id].Weight;
+                                    if (NeedsExactDecimalWeight(w)) anyHighPrecPlaced = true;
+                                    if (w > decimal.MaxValue - sumWeight)
                                     {
-                                        ref readonly var smallTi = ref sortedTemplates[s];
-                                        if (smallTi.Volume >= ti.Volume || smallTi.Volume < keptVol) continue;
-                                        if (minBeatUtil >= 0m && smallTi.Volume > 0m && (keptVol / smallTi.Volume) * 100m <= minBeatUtil) break;
-                                        if (smallTi.EffectiveMaxWeight > 0m
-                                            && (keptWeight > smallTi.EffectiveMaxWeight
-                                                || ((anyHighPrecPlaced || NeedsExactDecimalWeight(smallTi.EffectiveMaxWeight))
-                                                    && !IsCandidateTrimWeightWithinCapExact(tempKeptPosBuf, keptCount, placementsBuf, 0m, groups, smallTi.EffectiveMaxWeight))))
+                                        sumOverflowed = true;
+                                        sumWeight = decimal.MaxValue;
+                                    }
+                                    else
+                                    {
+                                        sumWeight += w;
+                                    }
+                                }
+
+                                bool withinCap = !sumOverflowed
+                                    && (anyHighPrecPlaced
+                                        ? IsPlacementsWeightWithinCapExact(placementsBuf, written, groups, ti.EffectiveMaxWeight)
+                                        : sumWeight <= ti.EffectiveMaxWeight);
+
+                                if (withinCap)
+                                {
+                                    if (sumWeight > ti.EffectiveMaxWeight)
+                                    {
+                                        sumWeight = ti.EffectiveMaxWeight;
+                                    }
+                                    decimal util = ti.Volume > 0m ? (summary.PackedVolume / ti.Volume) * 100m : 0m;
+                                    bool better = written > bestPackedCount
+                                        || (written == bestPackedCount && util > bestUtilization + 0.01m);
+
+                                    if (better)
+                                    {
+                                        bestTemplateIdx = t;
+                                        bestContainerOrientation = chosenOrient;
+                                        bestPackedCount = written;
+                                        bestUtilization = util;
+                                        bestWeight = sumWeight;
+                                        Array.Copy(placementsBuf, 0, bestPlacementsBuf, 0, written);
+                                        for (int i = 0; i < written; i++)
                                         {
-                                            continue;
+                                            bestGroupIdxBuf[i] = placementsBuf[i].Id;
                                         }
-                                        if (trimMaxA > smallTi.SortedA || trimMaxB > smallTi.SortedB || trimMaxC > smallTi.SortedC) continue;
-                                        anySmallerEligible = true;
-                                        break;
+                                        hasBestPlacements = true;
+                                    }
+                                }
+                                else
+                                {
+                                    // Trim heaviest items greedily until weight <= EffectiveMaxWeight (zero-alloc deterministic sort)
+                                    for (int i = 0; i < written; i++)
+                                    {
+                                        trimEntriesBuf[i] = new TrimEntry(groups[placementsBuf[i].Id].Weight, i);
+                                    }
+                                    trimEntriesBuf.AsSpan(0, written).Sort();
+
+                                    int keptCount = 0;
+                                    decimal keptWeight = 0m;
+                                    decimal keptVol = 0m;
+                                    decimal trimMaxA = 0m, trimMaxB = 0m, trimMaxC = 0m;
+                                    bool trimAllFree = true;
+
+                                    for (int k = 0; k < written; k++)
+                                    {
+                                        int pos = trimEntriesBuf[k].Pos;
+                                        ref readonly var grp = ref groups[placementsBuf[pos].Id];
+                                        bool fitsTrimWeight = anyHighPrecPlaced
+                                            ? IsCandidateTrimWeightWithinCapExact(tempKeptPosBuf, keptCount, placementsBuf, grp.Weight, groups, ti.EffectiveMaxWeight)
+                                            : grp.Weight <= ti.EffectiveMaxWeight - keptWeight;
+                                        if (fitsTrimWeight)
+                                        {
+                                            tempKeptPosBuf[keptCount++] = pos;
+                                            keptWeight = SaturatingAddMulDecimal(keptWeight, grp.Weight, 1);
+                                            if (keptWeight > ti.EffectiveMaxWeight) keptWeight = ti.EffectiveMaxWeight;
+                                            keptVol += grp.Volume;
+                                            if (grp.SortedA > trimMaxA) trimMaxA = grp.SortedA;
+                                            if (grp.SortedB > trimMaxB) trimMaxB = grp.SortedB;
+                                            if (grp.SortedC > trimMaxC) trimMaxC = grp.SortedC;
+                                            if (grp.AllowedOrientations != ItemOrientations.All)
+                                            {
+                                                trimAllFree = false;
+                                            }
+                                        }
                                     }
 
-                                    if (anySmallerEligible)
+                                    if (keptCount == 0 || keptCount < bestPackedCount)
                                     {
-                                        trimmedGroupMap.AsSpan(0, groupCount).Fill(-1);
-                                        int trimmedSpecCount = 0;
-                                        for (int i = 0; i < keptCount; i++)
-                                        {
-                                            int gIdx = placementsBuf[tempKeptPosBuf[i]].Id;
-                                            int slot = trimmedGroupMap[gIdx];
-                                            if (slot >= 0)
-                                            {
-                                                trimmedSpecsBuf[slot] = trimmedSpecsBuf[slot] with { Quantity = trimmedSpecsBuf[slot].Quantity + 1 };
-                                            }
-                                            else
-                                            {
-                                                ref readonly var grp = ref groups[gIdx];
-                                                trimmedGroupMap[gIdx] = trimmedSpecCount;
-                                                trimmedSpecsBuf[trimmedSpecCount++] = new PackingItemSpec(gIdx, grp.Dim1, grp.Dim2, grp.Dim3, 1, grp.AllowedOrientations);
-                                            }
-                                        }
+                                        continue;
+                                    }
 
-                                        ReadOnlySpan<PackingItemSpec> trimmedSpan = trimmedSpecsBuf.AsSpan(0, trimmedSpecCount);
+                                    decimal chosenUtil = ti.Volume > 0m ? (keptVol / ti.Volume) * 100m : 0m;
+                                    bool downsized = false;
 
+                                    if (options.DownsizeWeightTrimmedContainers && keptCount < written)
+                                    {
+                                        decimal minBeatUtil = (keptCount == bestPackedCount && bestPackedCount > 0)
+                                            ? bestUtilization + 0.01m
+                                            : -1m;
+
+                                        // Build grouped trimmed specs once (only if at least one smaller template is eligible)
+                                        bool anySmallerEligible = false;
                                         for (int s = 0; s < t; s++)
                                         {
                                             ref readonly var smallTi = ref sortedTemplates[s];
-                                            if (smallTi.Volume >= ti.Volume || smallTi.Volume < keptVol)
-                                            {
-                                                continue;
-                                            }
-                                            if (minBeatUtil >= 0m && smallTi.Volume > 0m && (keptVol / smallTi.Volume) * 100m <= minBeatUtil)
-                                            {
-                                                break;
-                                            }
+                                            if (smallTi.Volume >= ti.Volume || smallTi.Volume < keptVol) continue;
+                                            if (minBeatUtil >= 0m && smallTi.Volume > 0m && (keptVol / smallTi.Volume) * 100m <= minBeatUtil) break;
                                             if (smallTi.EffectiveMaxWeight > 0m
                                                 && (keptWeight > smallTi.EffectiveMaxWeight
                                                     || ((anyHighPrecPlaced || NeedsExactDecimalWeight(smallTi.EffectiveMaxWeight))
@@ -2223,74 +2239,120 @@ public static class MultiContainerPacker
                                             {
                                                 continue;
                                             }
-                                            if (trimMaxA > smallTi.SortedA || trimMaxB > smallTi.SortedB || trimMaxC > smallTi.SortedC)
+                                            if (trimMaxA > smallTi.SortedA || trimMaxB > smallTi.SortedB || trimMaxC > smallTi.SortedC) continue;
+                                            anySmallerEligible = true;
+                                            break;
+                                        }
+
+                                        if (anySmallerEligible)
+                                        {
+                                            trimmedGroupMap.AsSpan(0, groupCount).Fill(-1);
+                                            int trimmedSpecCount = 0;
+                                            for (int i = 0; i < keptCount; i++)
                                             {
-                                                continue;
+                                                int gIdx = placementsBuf[tempKeptPosBuf[i]].Id;
+                                                int slot = trimmedGroupMap[gIdx];
+                                                if (slot >= 0)
+                                                {
+                                                    trimmedSpecsBuf[slot] = trimmedSpecsBuf[slot] with { Quantity = trimmedSpecsBuf[slot].Quantity + 1 };
+                                                }
+                                                else
+                                                {
+                                                    ref readonly var grp = ref groups[gIdx];
+                                                    trimmedGroupMap[gIdx] = trimmedSpecCount;
+                                                    trimmedSpecsBuf[trimmedSpecCount++] = new PackingItemSpec(gIdx, grp.Dim1, grp.Dim2, grp.Dim3, 1, grp.AllowedOrientations);
+                                                }
                                             }
 
-                                            if (!trimAllFree)
+                                            ReadOnlySpan<PackingItemSpec> trimmedSpan = trimmedSpecsBuf.AsSpan(0, trimmedSpecCount);
+
+                                            for (int s = 0; s < t; s++)
                                             {
-                                                bool allFitSmall = true;
-                                                for (int i = 0; i < trimmedSpecCount; i++)
-                                                {
-                                                    ref readonly var grp = ref groups[trimmedSpan[i].Id];
-                                                    if (grp.AllowedOrientations != ItemOrientations.All && !FitsTemplateDimensions(in grp, in smallTi))
-                                                    {
-                                                        allFitSmall = false;
-                                                        break;
-                                                    }
-                                                }
-                                                if (!allFitSmall)
+                                                ref readonly var smallTi = ref sortedTemplates[s];
+                                                if (smallTi.Volume >= ti.Volume || smallTi.Volume < keptVol)
                                                 {
                                                     continue;
                                                 }
-                                            }
-
-                                            var sSpec = new PackingContainerSpec(smallTi.Template.Id, smallTi.Template.Length, smallTi.Template.Width, smallTi.Template.Height, smallTi.Template.AllowedOrientations);
-                                            var sSummary = FastEbAfitPacker.PackCompleteOnly(in sSpec, trimmedSpan, sPlacementsBuf.AsSpan(0, keptCount), out int sWritten);
-                                            if (sWritten == keptCount)
-                                            {
-                                                decimal downsizedUtil = smallTi.Volume > 0m ? (keptVol / smallTi.Volume) * 100m : 0m;
-                                                downsized = true;
-                                                if (keptCount > bestPackedCount || (keptCount == bestPackedCount && downsizedUtil > bestUtilization + 0.01m))
+                                                if (minBeatUtil >= 0m && smallTi.Volume > 0m && (keptVol / smallTi.Volume) * 100m <= minBeatUtil)
                                                 {
-                                                    bestTemplateIdx = s;
-                                                    bestContainerOrientation = sSummary.ContainerOrientation;
-                                                    bestPackedCount = keptCount;
-                                                    bestUtilization = downsizedUtil;
-                                                    bestWeight = keptWeight;
-                                                    Array.Copy(sPlacementsBuf, 0, bestPlacementsBuf, 0, keptCount);
-                                                    for (int i = 0; i < keptCount; i++)
-                                                    {
-                                                        bestGroupIdxBuf[i] = sPlacementsBuf[i].Id;
-                                                    }
-                                                    hasBestPlacements = true;
+                                                    break;
                                                 }
-                                                break;
+                                                if (smallTi.EffectiveMaxWeight > 0m
+                                                    && (keptWeight > smallTi.EffectiveMaxWeight
+                                                        || ((anyHighPrecPlaced || NeedsExactDecimalWeight(smallTi.EffectiveMaxWeight))
+                                                            && !IsCandidateTrimWeightWithinCapExact(tempKeptPosBuf, keptCount, placementsBuf, 0m, groups, smallTi.EffectiveMaxWeight))))
+                                                {
+                                                    continue;
+                                                }
+                                                if (trimMaxA > smallTi.SortedA || trimMaxB > smallTi.SortedB || trimMaxC > smallTi.SortedC)
+                                                {
+                                                    continue;
+                                                }
+
+                                                if (!trimAllFree)
+                                                {
+                                                    bool allFitSmall = true;
+                                                    for (int i = 0; i < trimmedSpecCount; i++)
+                                                    {
+                                                        ref readonly var grp = ref groups[trimmedSpan[i].Id];
+                                                        if (grp.AllowedOrientations != ItemOrientations.All && !FitsTemplateDimensions(in grp, in smallTi))
+                                                        {
+                                                            allFitSmall = false;
+                                                            break;
+                                                        }
+                                                    }
+                                                    if (!allFitSmall)
+                                                    {
+                                                        continue;
+                                                    }
+                                                }
+
+                                                var sSpec = new PackingContainerSpec(smallTi.Template.Id, smallTi.Template.Length, smallTi.Template.Width, smallTi.Template.Height, smallTi.Template.AllowedOrientations);
+                                                var sSummary = FastEbAfitPacker.PackCompleteOnly(in sSpec, trimmedSpan, sPlacementsBuf.AsSpan(0, keptCount), out int sWritten);
+                                                if (sWritten == keptCount)
+                                                {
+                                                    decimal downsizedUtil = smallTi.Volume > 0m ? (keptVol / smallTi.Volume) * 100m : 0m;
+                                                    downsized = true;
+                                                    if (keptCount > bestPackedCount || (keptCount == bestPackedCount && downsizedUtil > bestUtilization + 0.01m))
+                                                    {
+                                                        bestTemplateIdx = s;
+                                                        bestContainerOrientation = sSummary.ContainerOrientation;
+                                                        bestPackedCount = keptCount;
+                                                        bestUtilization = downsizedUtil;
+                                                        bestWeight = keptWeight;
+                                                        Array.Copy(sPlacementsBuf, 0, bestPlacementsBuf, 0, keptCount);
+                                                        for (int i = 0; i < keptCount; i++)
+                                                        {
+                                                            bestGroupIdxBuf[i] = sPlacementsBuf[i].Id;
+                                                        }
+                                                        hasBestPlacements = true;
+                                                    }
+                                                    break;
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                if (!downsized)
-                                {
-                                    bool isBetter = keptCount > bestPackedCount
-                                        || (keptCount == bestPackedCount && chosenUtil > bestUtilization + 0.01m);
-
-                                    if (isBetter)
+                                    if (!downsized)
                                     {
-                                        bestTemplateIdx = t;
-                                        bestContainerOrientation = summary.ContainerOrientation;
-                                        bestPackedCount = keptCount;
-                                        bestUtilization = chosenUtil;
-                                        bestWeight = keptWeight;
-                                        for (int i = 0; i < keptCount; i++)
+                                        bool isBetter = keptCount > bestPackedCount
+                                            || (keptCount == bestPackedCount && chosenUtil > bestUtilization + 0.01m);
+
+                                        if (isBetter)
                                         {
-                                            var p = placementsBuf[tempKeptPosBuf[i]];
-                                            bestPlacementsBuf[i] = p;
-                                            bestGroupIdxBuf[i] = p.Id;
+                                            bestTemplateIdx = t;
+                                            bestContainerOrientation = chosenOrient;
+                                            bestPackedCount = keptCount;
+                                            bestUtilization = chosenUtil;
+                                            bestWeight = keptWeight;
+                                            for (int i = 0; i < keptCount; i++)
+                                            {
+                                                var p = placementsBuf[tempKeptPosBuf[i]];
+                                                bestPlacementsBuf[i] = p;
+                                                bestGroupIdxBuf[i] = p.Id;
+                                            }
+                                            hasBestPlacements = true;
                                         }
-                                        hasBestPlacements = true;
                                     }
                                 }
                             }
