@@ -25,7 +25,7 @@ Install via NuGet:
 
 **WARNING — #1 AI Mistake:** In EB-AFIT / FastEbAfit 3D coordinates, **Y is Height (vertical / up)**, **Z is Width**, and **X is Length** — NOT Z-up and NOT Y-width.
 
-- `PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height, ItemOrientations AllowedOrientations = ItemOrientations.Fixed)` (4-arg overload defaults to `ItemOrientations.Fixed`; 56 B)
+- `PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height)` (defaults to `ItemOrientations.Fixed`) or `PackingContainerSpec(int Id, decimal Length, decimal Width, decimal Height, ItemOrientations AllowedOrientations)` (56 B)
   - `Length` -> **X** axis (`[0, Length]`)
   - `Width` -> **Z** axis (`[0, Width]`)
   - `Height` -> **Y** axis (`[0, Height]`, vertical / up)
