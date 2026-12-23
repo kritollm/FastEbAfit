@@ -1496,13 +1496,6 @@ public static class MultiContainerPacker
 
         try
         {
-            ReadOnlySpan<MultiContainerOrderingStrategy> candidates = stackalloc MultiContainerOrderingStrategy[]
-            {
-                MultiContainerOrderingStrategy.VolumeThenInputOrder,
-                MultiContainerOrderingStrategy.VolumeThenWeightDescending,
-                MultiContainerOrderingStrategy.DominantResourceDescending
-            };
-
             volInputGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
             volWeightGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
             domGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
@@ -1530,9 +1523,9 @@ public static class MultiContainerPacker
             BigInteger bestShippingVolume = BigInteger.Zero;
             List<PackedContainer>? bestContainers = null;
 
-            for (int c = 0; c < candidates.Length; c++)
+            for (int c = 0; c < 3; c++)
             {
-                var strategy = candidates[c];
+                var strategy = (MultiContainerOrderingStrategy)c;
                 ItemGroup[] orderedBuf = c switch
                 {
                     0 => volInputGroups,

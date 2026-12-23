@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **100% `v1.2.0` binary & source backward compatibility:** Preserved exact `v1.0.0`–`v1.2.0` constructors, `Deconstruct` overloads, and struct sizes (`Unsafe.SizeOf<PackingContainerSpec>() == 56 B`, `Unsafe.SizeOf<FastPackSummary>() == 96 B`) using XOR-encoded padding bytes so zero-initialized `default`/`initobj` structs decode to `ItemOrientations.Fixed` (while explicit `ItemOrientations.None` still packs 0 items), plus `[JsonConstructor]` attributes for `System.Text.Json` round-trips on `PackResult`, `ContainerTemplate`, and `PackedContainer`.
 - **Test suites:** Added `MultiContainerOrderingTests`, `ContainerOrientationTests`, and `AdversarialV13BreakTests` covering ordering strategies, exact `10⁸⁴` rational scoring, opt-in container orientations, 0 B Span allocations, zero-init/`initobj` & JSON round-trips, and `v1.2.0` ABI compatibility.
 
+### Fixed
+- **Zero-allocation `.NET 8.0` Tier-0 span lookup (`FastEbAfitPacker`):** Replaced multi-byte `ReadOnlySpan<long>` (`Pow10Table`) and `ReadOnlySpan<int>` (Ciura ShellSort gaps) collection expressions with inline switch/loop helpers (`Pow10`, `CiuraGap`), eliminating `RuntimeHelpers.CreateSpan<T>` `System.RuntimeFieldInfoStub` (64 B / 128 B) per-call allocations on `.NET 8.0` Tier-0 and fixing all five `.NET 8.0` zero-allocation CI test failures without adding any static constructor or runtime overhead.
+
 ### Changed
 - **Documentation:** Updated `ROADMAP.md` §1 and §2 to mark both features as implemented and corrected §3's bundled sample description from the old 1,871-case claim to the 720-case deterministic synthetic FEFCO/EU carton corpus (`anonymized-ecommerce-orders.json`).
 
@@ -43,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Equal-volume ordering & downsizing pruning (`MultiContainerPacker`):** Preserves deterministic input ordering (including non-adjacent equal-volume interleaving) instead of relying on unstable `List<T>.Sort` (`IntroSort`), and avoids skipping weight-trimmed downsizing candidates in the early utilization guard.
 - **Adapter timing & pool exception safety:** Replaced `Stopwatch.StartNew()` heap allocation with `Stopwatch.GetTimestamp()` in `FastEbAfitAdapter.Run`, and ensured all `ArrayPool<T>.Shared` rentals are exception-safe inside `try`/`finally` blocks.
 
+### Fixed
+- **Zero-allocation `.NET 8.0` Tier-0 span lookup (`FastEbAfitPacker`):** Replaced multi-byte `ReadOnlySpan<long>` (`Pow10Table`) and `ReadOnlySpan<int>` (Ciura ShellSort gaps) collection expressions with inline switch/loop helpers (`Pow10`, `CiuraGap`), eliminating `RuntimeHelpers.CreateSpan<T>` `System.RuntimeFieldInfoStub` (64 B / 128 B) per-call allocations on `.NET 8.0` Tier-0 and fixing all five `.NET 8.0` zero-allocation CI test failures without adding any static constructor or runtime overhead.
+
 ### Changed
 - **Equal-volume multi-container tie-breaking:** Deterministic input-order grouping replaces `v1.1.0`'s unstable `List<T>.Sort` (`IntroSort` for `> 16` units) on equal-volume items; on mixed-weight identical-dimension inputs this is strictly deterministic and packs higher item counts on early containers.
 - **Engine tie-breaking consistency:** `Int32`, `Int64`, and `decimal` engines consistently prefer higher packed item counts on equal-volume ties.
@@ -56,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Multi-container rotation constraints (`MultiContainerPacker`):** Orientation-aware template dimension filtering, bulk optimization, oversize detection and legally oriented oversize containers, weight-trimmed container downsizing, identical-tail container reuse validation, and unpacked handling for `ItemOrientations.None`.
 - **Rotation constraint test coverage:** Comprehensive unit, differential, and randomized fuzz tests covering all 6 orientation flags across all 6 container variants, `UprightOnly`, `Fixed`, `None`, custom bitmasks, fast paths, `decimal` fallback, `> 64` unique types, multi-container flows, and 0-byte hot-path allocation verification.
 - **AI coding agent integration guide (`llms.txt`):** Added a token-efficient [`llms.txt`](llms.txt) reference at the repository root (and bundled at the root of both NuGet packages) plus a README AI-agent integration section documenting API selection, the `X=Length, Z=Width, Y=Height` convention, `ItemOrientations`, and common pitfalls.
+
+### Fixed
+- **Zero-allocation `.NET 8.0` Tier-0 span lookup (`FastEbAfitPacker`):** Replaced multi-byte `ReadOnlySpan<long>` (`Pow10Table`) and `ReadOnlySpan<int>` (Ciura ShellSort gaps) collection expressions with inline switch/loop helpers (`Pow10`, `CiuraGap`), eliminating `RuntimeHelpers.CreateSpan<T>` `System.RuntimeFieldInfoStub` (64 B / 128 B) per-call allocations on `.NET 8.0` Tier-0 and fixing all five `.NET 8.0` zero-allocation CI test failures without adding any static constructor or runtime overhead.
 
 ### Changed
 - Preserved **0 B managed heap allocation** on `FastEbAfitPacker` `Span<T>` APIs and **exact v1.0.0 parity** when using the default `ItemOrientations.All`.

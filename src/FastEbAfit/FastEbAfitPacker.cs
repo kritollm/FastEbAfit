@@ -18,7 +18,30 @@ public static class FastEbAfitPacker
     private const long MaxScaledDimBound = 1_000_000_000_000L; // 10^12 -> leaves >10^6x headroom in Int64 for layer eval sums
     private const long MaxInt32DimBound = 2_000_000L; // (2*10^6)^3 = 8*10^18 < long.MaxValue; a+b fits safely in int32
 
-    private static ReadOnlySpan<long> Pow10Table => [1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L];
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long Pow10(int exponent) => exponent switch
+    {
+        0 => 1L,
+        1 => 10L,
+        2 => 100L,
+        3 => 1_000L,
+        4 => 10_000L,
+        5 => 100_000L,
+        _ => 1_000_000L,
+    };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CiuraGap(int index) => index switch
+    {
+        0 => 701,
+        1 => 301,
+        2 => 132,
+        3 => 57,
+        4 => 23,
+        5 => 10,
+        6 => 4,
+        _ => 1,
+    };
 
     /// <summary>
     /// Zero-allocation packing entry point writing placements into a caller-provided span.
@@ -722,7 +745,7 @@ public static class FastEbAfitPacker
         }
         else if (maxDecScale <= 6)
         {
-            long candidateScale = Pow10Table[maxDecScale];
+            long candidateScale = Pow10(maxDecScale);
             if (maxDim <= (decimal)MaxInt32DimBound / candidateScale)
             {
                 scale = candidateScale;
@@ -862,7 +885,7 @@ public static class FastEbAfitPacker
         decimal maxDim,
         out long scale)
     {
-        foreach (long s in Pow10Table)
+        for (long s = 1L; s <= 1_000_000L; s *= 10L)
         {
             if (maxDim > (decimal)MaxScaledDimBound / s)
             {
@@ -1016,10 +1039,9 @@ public static class FastEbAfitPacker
         }
 
         // Zero-allocation ShellSort with Ciura gap sequence (fast & iterative for 65..2000+ orientations)
-        ReadOnlySpan<int> gaps = [701, 301, 132, 57, 23, 10, 4, 1];
-        for (int g = 0; g < gaps.Length; g++)
+        for (int g = 0; g < 8; g++)
         {
-            int gap = gaps[g];
+            int gap = CiuraGap(g);
             if (gap >= n) continue;
             for (int i = gap; i < n; i++)
             {

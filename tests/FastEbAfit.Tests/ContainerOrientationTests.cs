@@ -515,13 +515,13 @@ public class ContainerOrientationTests
         Assert.Equal(ItemOrientations.Fixed, defCont.AllowedOrientations);
         Assert.Equal(defCont, newCont);
         Assert.Equal(new PackingContainerSpec(0, 0m, 0m, 0m), defCont);
-        Assert.Contains("AllowedOrientations = Fixed", defCont.ToString());
+        Assert.Contains($"AllowedOrientations = {ItemOrientations.Fixed}", defCont.ToString());
 
         FastPackSummary defSum = default;
         var newSum = new FastPackSummary();
         Assert.Equal(ItemOrientations.Fixed, defSum.ContainerOrientation);
         Assert.Equal(defSum, newSum);
-        Assert.Contains("ContainerOrientation = Fixed", defSum.ToString());
+        Assert.Contains($"ContainerOrientation = {ItemOrientations.Fixed}", defSum.ToString());
 
         // Simulates v1.2.0 compiled object initializer (initobj + property setters, no parameterless ctor call)
         var initialized = default(PackingContainerSpec) with { Id = 1, Length = 10m, Width = 10m, Height = 10m };
