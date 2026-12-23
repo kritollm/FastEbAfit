@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Text.Json.Serialization;
 
 namespace FastEbAfit;
 
@@ -64,6 +66,11 @@ public readonly record struct PackingContainerSpec
     /// <summary>Caller-supplied container identifier.</summary>
     public int Id { get; init; }
 
+    // Stored XOR-ed with ItemOrientations.Fixed (1) so zero-initialized structs (initobj / default)
+    // decode to ItemOrientations.Fixed for 100% v1.2.0 binary & source compatibility, while occupying
+    // existing 4-byte padding right after Id (preserving Unsafe.SizeOf<PackingContainerSpec>() == 56 B).
+    private readonly byte _orientationsXorFixed;
+
     /// <summary>Container length along the X axis in the canonical <see cref="ItemOrientations.Fixed"/> orientation.</summary>
     public decimal Length { get; init; }
 
@@ -74,14 +81,18 @@ public readonly record struct PackingContainerSpec
     public decimal Height { get; init; }
 
     /// <summary>Permitted 3D orientations for this container (default: <see cref="ItemOrientations.Fixed"/>).</summary>
-    public ItemOrientations AllowedOrientations { get; init; }
+    public ItemOrientations AllowedOrientations
+    {
+        get => (ItemOrientations)(_orientationsXorFixed ^ (byte)ItemOrientations.Fixed);
+        init => _orientationsXorFixed = (byte)((byte)value ^ (byte)ItemOrientations.Fixed);
+    }
 
     /// <summary>
     /// Initializes an empty container specification with <see cref="AllowedOrientations"/> defaulted to <see cref="ItemOrientations.Fixed"/>.
     /// </summary>
     public PackingContainerSpec()
     {
-        AllowedOrientations = ItemOrientations.Fixed;
+        _orientationsXorFixed = 0;
     }
 
     /// <summary>
@@ -115,7 +126,22 @@ public readonly record struct PackingContainerSpec
         this.Length = Length;
         this.Width = Width;
         this.Height = Height;
-        this.AllowedOrientations = AllowedOrientations;
+        _orientationsXorFixed = (byte)((byte)AllowedOrientations ^ (byte)ItemOrientations.Fixed);
+    }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Id = ");
+        builder.Append(Id);
+        builder.Append(", Length = ");
+        builder.Append(Length);
+        builder.Append(", Width = ");
+        builder.Append(Width);
+        builder.Append(", Height = ");
+        builder.Append(Height);
+        builder.Append(", AllowedOrientations = ");
+        builder.Append(AllowedOrientations);
+        return true;
     }
 
     /// <summary>
@@ -326,9 +352,18 @@ public readonly record struct FastPackSummary
     /// <summary>True if every positive-quantity item was packed.</summary>
     public bool IsCompletePack { get; init; }
 
+    // Stored XOR-ed with ItemOrientations.Fixed (1) so default(FastPackSummary).ContainerOrientation
+    // decodes to ItemOrientations.Fixed, while occupying existing padding right after IsCompletePack
+    // (preserving Unsafe.SizeOf<FastPackSummary>() == 96 B).
+    private readonly byte _containerOrientationXorFixed;
+
     /// <summary>Chosen single container orientation flag (default: <see cref="ItemOrientations.Fixed"/>).</summary>
     /// <remarks>Placed adjacent to <see cref="IsCompletePack"/> so it occupies existing struct padding with 0 extra bytes.</remarks>
-    public ItemOrientations ContainerOrientation { get; init; }
+    public ItemOrientations ContainerOrientation
+    {
+        get => (ItemOrientations)(_containerOrientationXorFixed ^ (byte)ItemOrientations.Fixed);
+        init => _containerOrientationXorFixed = (byte)((byte)value ^ (byte)ItemOrientations.Fixed);
+    }
 
     /// <summary>Total number of requested positive-quantity units.</summary>
     public int TotalItemCount { get; init; }
@@ -359,7 +394,7 @@ public readonly record struct FastPackSummary
     /// </summary>
     public FastPackSummary()
     {
-        ContainerOrientation = ItemOrientations.Fixed;
+        _containerOrientationXorFixed = 0;
     }
 
     /// <summary>
@@ -413,7 +448,32 @@ public readonly record struct FastPackSummary
         this.TotalItemVolume = TotalItemVolume;
         this.PercentContainerVolumePacked = PercentContainerVolumePacked;
         this.PercentItemVolumePacked = PercentItemVolumePacked;
-        this.ContainerOrientation = ContainerOrientation;
+        _containerOrientationXorFixed = (byte)((byte)ContainerOrientation ^ (byte)ItemOrientations.Fixed);
+    }
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("IsCompletePack = ");
+        builder.Append(IsCompletePack);
+        builder.Append(", ContainerOrientation = ");
+        builder.Append(ContainerOrientation);
+        builder.Append(", TotalItemCount = ");
+        builder.Append(TotalItemCount);
+        builder.Append(", PackedCount = ");
+        builder.Append(PackedCount);
+        builder.Append(", UnpackedCount = ");
+        builder.Append(UnpackedCount);
+        builder.Append(", PackedVolume = ");
+        builder.Append(PackedVolume);
+        builder.Append(", ContainerVolume = ");
+        builder.Append(ContainerVolume);
+        builder.Append(", TotalItemVolume = ");
+        builder.Append(TotalItemVolume);
+        builder.Append(", PercentContainerVolumePacked = ");
+        builder.Append(PercentContainerVolumePacked);
+        builder.Append(", PercentItemVolumePacked = ");
+        builder.Append(PercentItemVolumePacked);
+        return true;
     }
 
     /// <summary>
@@ -509,13 +569,14 @@ public sealed record PackResult
     /// <summary>
     /// Initializes a packing result with explicit effective container dimensions.
     /// </summary>
+    [JsonConstructor]
     public PackResult(
         FastPackSummary Summary,
         IReadOnlyList<PackedItemPlacement> PackedItems,
         IReadOnlyList<PackingItemSpec> UnpackedItems,
-        decimal EffectiveContainerLength,
-        decimal EffectiveContainerWidth,
-        decimal EffectiveContainerHeight)
+        decimal EffectiveContainerLength = 0m,
+        decimal EffectiveContainerWidth = 0m,
+        decimal EffectiveContainerHeight = 0m)
     {
         this.Summary = Summary;
         this.PackedItems = PackedItems;

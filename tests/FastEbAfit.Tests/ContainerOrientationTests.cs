@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Xunit;
 
 namespace FastEbAfit.Tests;
@@ -468,7 +469,8 @@ public class ContainerOrientationTests
         Assert.Equal(ItemOrientations.Fixed, so2);
         Assert.Equal(s9, new FastPackSummary(ok2, tot2, pk2, unp2, pv2, cv2, tv2, pc2, pi2, ItemOrientations.Fixed));
 
-        // Verify ContainerOrientation occupies existing padding byte (v1.2.0 size is already 96 B on 64-bit).
+        // Verify struct sizes strictly match v1.2.0 baseline (0 extra bytes).
+        Assert.Equal(56, Unsafe.SizeOf<PackingContainerSpec>());
         Assert.Equal(96, Unsafe.SizeOf<FastPackSummary>());
 
         // PackResult: 3-arg ctor, 3-arg & 6-arg Deconstruct
@@ -499,6 +501,179 @@ public class ContainerOrientationTests
         var (pt2, pl2, pw2, ph2, pwt2, putil2, pov2, ppl2, por2) = p8;
         Assert.Same(t6, pt);
         Assert.Equal(ItemOrientations.Fixed, por2);
+    }
+
+    #endregion
+
+    #region Red-Team Regression Tests (Claude Fable/Opus & Codex Astra)
+
+    [Fact]
+    public void RedTeam_ZeroInitializedContainerAndSummary_DecodeToFixed_AndPackNormally()
+    {
+        PackingContainerSpec defCont = default;
+        var newCont = new PackingContainerSpec();
+        Assert.Equal(ItemOrientations.Fixed, defCont.AllowedOrientations);
+        Assert.Equal(defCont, newCont);
+        Assert.Equal(new PackingContainerSpec(0, 0m, 0m, 0m), defCont);
+        Assert.Contains("AllowedOrientations = Fixed", defCont.ToString());
+
+        FastPackSummary defSum = default;
+        var newSum = new FastPackSummary();
+        Assert.Equal(ItemOrientations.Fixed, defSum.ContainerOrientation);
+        Assert.Equal(defSum, newSum);
+        Assert.Contains("ContainerOrientation = Fixed", defSum.ToString());
+
+        // Simulates v1.2.0 compiled object initializer (initobj + property setters, no parameterless ctor call)
+        var initialized = default(PackingContainerSpec) with { Id = 1, Length = 10m, Width = 10m, Height = 10m };
+        var items = new[] { new PackingItemSpec(1, 5m, 5m, 5m, 1) };
+        var res = FastEbAfitPacker.Pack(in initialized, items);
+        Assert.True(res.Summary.IsCompletePack);
+        Assert.Equal(1, res.Summary.PackedCount);
+        Assert.Equal(ItemOrientations.Fixed, res.ContainerOrientation);
+
+        // Explicit None still decodes to None and packs 0 items
+        var explicitNone = default(PackingContainerSpec) with
+        {
+            Id = 2,
+            Length = 10m,
+            Width = 10m,
+            Height = 10m,
+            AllowedOrientations = ItemOrientations.None
+        };
+        Assert.Equal(ItemOrientations.None, explicitNone.AllowedOrientations);
+        var resNone = FastEbAfitPacker.Pack(in explicitNone, items);
+        Assert.False(resNone.Summary.IsCompletePack);
+        Assert.Equal(0, resNone.Summary.PackedCount);
+        Assert.Equal(ItemOrientations.None, resNone.ContainerOrientation);
+    }
+
+    [Fact]
+    public void RedTeam_TightDestinationBuffer_WhenLosingOrientationPacksMoreUnits_DoesNotThrow()
+    {
+        // Int32 path (Claude #2 / Astra #2)
+        var cont32 = new PackingContainerSpec(1, 4m, 10m, 10m, ItemOrientations.All);
+        var items32 = new PackingItemSpec[]
+        {
+            new(1, 10m, 10m, 4m, 1, ItemOrientations.Fixed),
+            new(2, 1m, 1m, 1m, 5, ItemOrientations.Fixed)
+        };
+        var count32 = FastEbAfitPacker.PackCountOnly(in cont32, items32);
+        Assert.Equal(1, count32.PackedCount);
+        var dest32 = new PackedItemPlacement[count32.PackedCount];
+        var pack32 = FastEbAfitPacker.Pack(in cont32, items32, dest32, out int w32);
+        Assert.Equal(count32, pack32);
+        Assert.Equal(count32.PackedCount, w32);
+
+        // Int64 path
+        var cont64 = new PackingContainerSpec(1, 4_000_000m, 10_000_000m, 10_000_000m, ItemOrientations.All);
+        var items64 = new PackingItemSpec[]
+        {
+            new(1, 10_000_000m, 10_000_000m, 4_000_000m, 1, ItemOrientations.Fixed),
+            new(2, 1_000_000m, 1_000_000m, 1_000_000m, 5, ItemOrientations.Fixed)
+        };
+        var count64 = FastEbAfitPacker.PackCountOnly(in cont64, items64);
+        Assert.Equal(1, count64.PackedCount);
+        var dest64 = new PackedItemPlacement[count64.PackedCount];
+        var pack64 = FastEbAfitPacker.Pack(in cont64, items64, dest64, out int w64);
+        Assert.Equal(count64, pack64);
+        Assert.Equal(count64.PackedCount, w64);
+
+        // Decimal fallback path
+        var contDec = new PackingContainerSpec(1, 4.0000001m, 10.0000001m, 10.0000001m, ItemOrientations.All);
+        var itemsDec = new PackingItemSpec[]
+        {
+            new(1, 10.0000001m, 10.0000001m, 4.0000001m, 1, ItemOrientations.Fixed),
+            new(2, 1.0000001m, 1.0000001m, 1.0000001m, 5, ItemOrientations.Fixed)
+        };
+        var countDec = FastEbAfitPacker.PackCountOnly(in contDec, itemsDec);
+        Assert.Equal(1, countDec.PackedCount);
+        var destDec = new PackedItemPlacement[countDec.PackedCount];
+        var packDec = FastEbAfitPacker.Pack(in contDec, itemsDec, destDec, out int wDec);
+        Assert.Equal(countDec, packDec);
+        Assert.Equal(countDec.PackedCount, wDec);
+    }
+
+    [Fact]
+    public void RedTeam_SystemTextJson_RoundTrips_V12AndV13_Records()
+    {
+        // v1.2 JSON without AllowedOrientations / ContainerOrientation / EffectiveContainer*
+        var tmplV12 = JsonSerializer.Deserialize<ContainerTemplate>(
+            """{"Id":1,"Name":"BoxA","Length":10,"Width":20,"Height":30}""");
+        Assert.NotNull(tmplV12);
+        Assert.Equal(1, tmplV12!.Id);
+        Assert.Equal(ItemOrientations.Fixed, tmplV12.AllowedOrientations);
+
+        var packedV12 = JsonSerializer.Deserialize<PackedContainer>(
+            """{"Template":{"Id":1,"Name":"BoxA","Length":10,"Width":20,"Height":30},"Length":10,"Width":20,"Height":30,"TotalWeight":5,"VolumeUtilizationPercent":50,"IsOversized":false,"Placements":[]}""");
+        Assert.NotNull(packedV12);
+        Assert.Equal(ItemOrientations.Fixed, packedV12!.ContainerOrientation);
+
+        // v1.3 full round-trip including PackResult and MultiContainerPackResult
+        var container = new PackingContainerSpec(1, 60m, 40m, 20m, ItemOrientations.All);
+        var items = new[] { new PackingItemSpec(1, 15m, 15m, 50m, 1, ItemOrientations.UprightOnly) };
+        var packResult = FastEbAfitPacker.Pack(in container, items);
+        var packJson = JsonSerializer.Serialize(packResult);
+        var packRoundTrip = JsonSerializer.Deserialize<PackResult>(packJson);
+        Assert.NotNull(packRoundTrip);
+        Assert.Equal(packResult.Summary.PackedCount, packRoundTrip!.Summary.PackedCount);
+        Assert.Equal(packResult.ContainerOrientation, packRoundTrip.ContainerOrientation);
+        Assert.Equal(packResult.EffectiveContainerHeight, packRoundTrip.EffectiveContainerHeight);
+
+        var mcResult = MultiContainerPacker.Pack(
+            new[] { new WeightedItemSpec(1, 15m, 15m, 50m, 2m, 1, ItemOrientations.UprightOnly) },
+            new[] { new ContainerTemplate(1, "Rot", 60m, 40m, 20m, 10m, ItemOrientations.All) });
+        var mcJson = JsonSerializer.Serialize(mcResult);
+        var mcRoundTrip = JsonSerializer.Deserialize<MultiContainerPackResult>(mcJson);
+        Assert.NotNull(mcRoundTrip);
+        Assert.True(mcRoundTrip!.IsSuccessful);
+        Assert.Equal(mcResult.Containers[0].ContainerOrientation, mcRoundTrip.Containers[0].ContainerOrientation);
+    }
+
+    [Fact]
+    public void RedTeam_Astra4_WeightConstrainedRotatableTemplate_FindsFeasibleOrientation()
+    {
+        var items = new[]
+        {
+            new WeightedItemSpec(1, 1m, 1m, 1m, Weight: 3m, Quantity: 1, AllowedOrientations: ItemOrientations.Fixed),
+            new WeightedItemSpec(2, 3m, 2m, 1m, Weight: 2m, Quantity: 1, AllowedOrientations: ItemOrientations.Fixed),
+            new WeightedItemSpec(3, 2m, 1m, 1m, Weight: 1m, Quantity: 1, AllowedOrientations: ItemOrientations.Fixed)
+        };
+        var templates = new[]
+        {
+            new ContainerTemplate(1, "RotCap", 2m, 4m, 1m, MaxWeight: 4m, AllowedOrientations: ItemOrientations.UprightOnly)
+        };
+
+        var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions { MaxContainers = 2 });
+        Assert.True(result.IsSuccessful, $"Expected feasible 2-box packing, got Error={result.ErrorMessage}");
+        Assert.Equal(2, result.Containers.Count);
+        Assert.All(result.Containers, c =>
+        {
+            Assert.False(c.IsOversized);
+            Assert.True(c.TotalWeight <= 4m);
+            AssertValidMultiContainer(c, items);
+        });
+    }
+
+    [Fact]
+    public void RedTeam_Astra5_DecimalRoundingTie_PicksStrictlyLargerExactVolumeOrientation()
+    {
+        decimal x = 3.0000000000000000000000000001m;
+        var container = new PackingContainerSpec(1, 2m, 4m, 0.5m, ItemOrientations.UprightOnly);
+        var items = new PackingItemSpec[]
+        {
+            new(1, 2m, x, 0.5m, 1, ItemOrientations.Fixed),
+            new(2, 3m, 1m, 0.5m, 2, ItemOrientations.Fixed)
+        };
+
+        var countOnly = FastEbAfitPacker.PackCountOnly(in container, items);
+        var result = FastEbAfitPacker.Pack(in container, items);
+
+        // Fixed fits item 1 (exact vol 2 * x * 0.5 = x > 3); Yaw fits two of item 2 (exact vol 3).
+        Assert.Equal(ItemOrientations.Fixed, countOnly.ContainerOrientation);
+        Assert.Equal(1, countOnly.PackedCount);
+        Assert.Equal(ItemOrientations.Fixed, result.ContainerOrientation);
+        Assert.Equal(1, result.Summary.PackedCount);
+        AssertValidPacking(in container, result.ContainerOrientation, items, result.PackedItems);
     }
 
     #endregion
