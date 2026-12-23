@@ -141,6 +141,14 @@ public static class MultiContainerPacker
                 $"MaxAdaptiveCandidateLimit ({options.MaxAdaptiveCandidateLimit}) must be >= InitialCandidateLimit ({options.InitialCandidateLimit}).");
         }
 
+        if (!Enum.IsDefined(typeof(MultiContainerOrderingStrategy), options.OrderingStrategy))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options.OrderingStrategy),
+                options.OrderingStrategy,
+                $"Unsupported OrderingStrategy value: {options.OrderingStrategy}.");
+        }
+
         int itemCount = items.Count;
         int totalInputUnits = 0;
         decimal totalWeight = 0m;
@@ -1151,14 +1159,35 @@ public static class MultiContainerPacker
                 int multiBudget = Math.Max(0, remainingBudget - oversizeUnitCount);
                 if (multiBudget > 0)
                 {
-                    totalPackableUnits = PackMultipleContainersGrouped(
-                        groups,
-                        rentedRuns,
-                        totalPackableUnits,
-                        sortedTemplates,
-                        options,
-                        multiBudget,
-                        containers);
+                    if (options.OrderingStrategy == MultiContainerOrderingStrategy.AutoBest
+                        && HasAnyWeightCap(sortedTemplates))
+                    {
+                        totalPackableUnits = PackMultipleContainersAutoBest(
+                            groups,
+                            rentedRuns,
+                            runCount,
+                            totalPackableUnits,
+                            sortedTemplates,
+                            options,
+                            multiBudget,
+                            containers);
+                    }
+                    else
+                    {
+                        var strategy = options.OrderingStrategy == MultiContainerOrderingStrategy.AutoBest
+                            ? MultiContainerOrderingStrategy.VolumeThenInputOrder
+                            : options.OrderingStrategy;
+                        totalPackableUnits = PackMultipleContainersGrouped(
+                            groups,
+                            rentedRuns,
+                            totalPackableUnits,
+                            sortedTemplates,
+                            options,
+                            multiBudget,
+                            containers,
+                            strategy,
+                            isPreSorted: false);
+                    }
                 }
             }
 
@@ -1444,6 +1473,173 @@ public static class MultiContainerPacker
         }
     }
 
+    private static int PackMultipleContainersAutoBest(
+        Span<ItemGroup> groups,
+        OrigRun[]? runs,
+        int runCount,
+        int remainingTotalUnits,
+        ReadOnlySpan<TemplateInfo> sortedTemplates,
+        MultiContainerOptions options,
+        int multiBudget,
+        List<PackedContainer> containers)
+    {
+        int groupCount = groups.Length;
+        ItemGroup[]? volInputGroups = null;
+        ItemGroup[]? volWeightGroups = null;
+        ItemGroup[]? domGroups = null;
+        ItemGroup[]? trialGroups = null;
+        OrigRun[]? trialRuns = null;
+        ItemGroup[]? bestGroups = null;
+        OrigRun[]? bestRuns = null;
+
+        try
+        {
+            ReadOnlySpan<MultiContainerOrderingStrategy> candidates = stackalloc MultiContainerOrderingStrategy[]
+            {
+                MultiContainerOrderingStrategy.VolumeThenInputOrder,
+                MultiContainerOrderingStrategy.VolumeThenWeightDescending,
+                MultiContainerOrderingStrategy.DominantResourceDescending
+            };
+
+            volInputGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
+            volWeightGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
+            domGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
+            trialGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
+            bestGroups = ArrayPool<ItemGroup>.Shared.Rent(groupCount);
+            if (runs != null && runCount > 0)
+            {
+                trialRuns = ArrayPool<OrigRun>.Shared.Rent(runCount);
+                bestRuns = ArrayPool<OrigRun>.Shared.Rent(runCount);
+            }
+
+            // Build all three candidate orderings once to skip duplicate permutations cleanly.
+            groups.CopyTo(volInputGroups.AsSpan(0, groupCount));
+            SortGroupsDescendingByVolume(volInputGroups.AsSpan(0, groupCount));
+
+            groups.CopyTo(volWeightGroups.AsSpan(0, groupCount));
+            SortGroupsVolumeThenWeightDesc(volWeightGroups.AsSpan(0, groupCount));
+
+            groups.CopyTo(domGroups.AsSpan(0, groupCount));
+            SortGroupsDominantResourceDesc(domGroups.AsSpan(0, groupCount), sortedTemplates);
+
+            bool hasBest = false;
+            int bestRemainingUnits = int.MaxValue;
+            int bestContainerCount = int.MaxValue;
+            BigInteger bestShippingVolume = BigInteger.Zero;
+            List<PackedContainer>? bestContainers = null;
+
+            for (int c = 0; c < candidates.Length; c++)
+            {
+                var strategy = candidates[c];
+                ItemGroup[] orderedBuf = c switch
+                {
+                    0 => volInputGroups,
+                    1 => volWeightGroups,
+                    _ => domGroups
+                };
+
+                // Skip duplicate orderings already evaluated.
+                if (c == 1 && AreGroupOrderingsEqual(volInputGroups, volWeightGroups, groupCount))
+                {
+                    continue;
+                }
+                if (c == 2 && (AreGroupOrderingsEqual(volInputGroups, domGroups, groupCount)
+                    || AreGroupOrderingsEqual(volWeightGroups, domGroups, groupCount)))
+                {
+                    continue;
+                }
+
+                orderedBuf.AsSpan(0, groupCount).CopyTo(trialGroups.AsSpan(0, groupCount));
+                if (runs != null && runCount > 0)
+                {
+                    Array.Copy(runs, 0, trialRuns!, 0, runCount);
+                }
+
+                var trialContainers = new List<PackedContainer>();
+                int trialRemaining = PackMultipleContainersGrouped(
+                    trialGroups.AsSpan(0, groupCount),
+                    trialRuns,
+                    remainingTotalUnits,
+                    sortedTemplates,
+                    options,
+                    multiBudget,
+                    trialContainers,
+                    strategy,
+                    isPreSorted: true);
+
+                int trialCount = trialContainers.Count;
+                BigInteger trialShippingVolume = BigInteger.Zero;
+                bool isBetter = false;
+
+                if (!hasBest)
+                {
+                    isBetter = true;
+                }
+                else if (trialRemaining < bestRemainingUnits)
+                {
+                    // Covers both IsSuccessful (0 < >0) and fewer UnpackedItems.
+                    isBetter = true;
+                }
+                else if (trialRemaining == bestRemainingUnits)
+                {
+                    if (trialCount < bestContainerCount)
+                    {
+                        isBetter = true;
+                    }
+                    else if (trialCount == bestContainerCount)
+                    {
+                        trialShippingVolume = ComputeTotalShippingVolumeExact(trialContainers);
+                        if (bestShippingVolume == BigInteger.Zero && bestContainers != null && bestContainers.Count > 0)
+                        {
+                            bestShippingVolume = ComputeTotalShippingVolumeExact(bestContainers);
+                        }
+                        if (trialShippingVolume < bestShippingVolume)
+                        {
+                            isBetter = true;
+                        }
+                    }
+                }
+
+                if (isBetter)
+                {
+                    hasBest = true;
+                    bestRemainingUnits = trialRemaining;
+                    bestContainerCount = trialCount;
+                    bestShippingVolume = trialShippingVolume;
+                    bestContainers = trialContainers;
+                    trialGroups.AsSpan(0, groupCount).CopyTo(bestGroups.AsSpan(0, groupCount));
+                    if (runs != null && runCount > 0)
+                    {
+                        Array.Copy(trialRuns!, 0, bestRuns!, 0, runCount);
+                    }
+                }
+            }
+
+            if (bestContainers != null)
+            {
+                containers.AddRange(bestContainers);
+                bestGroups.AsSpan(0, groupCount).CopyTo(groups);
+                if (runs != null && runCount > 0)
+                {
+                    Array.Copy(bestRuns!, 0, runs, 0, runCount);
+                }
+                return bestRemainingUnits;
+            }
+
+            return remainingTotalUnits;
+        }
+        finally
+        {
+            if (bestRuns != null) ArrayPool<OrigRun>.Shared.Return(bestRuns);
+            if (trialRuns != null) ArrayPool<OrigRun>.Shared.Return(trialRuns);
+            if (bestGroups != null) ArrayPool<ItemGroup>.Shared.Return(bestGroups, clearArray: true);
+            if (trialGroups != null) ArrayPool<ItemGroup>.Shared.Return(trialGroups, clearArray: true);
+            if (domGroups != null) ArrayPool<ItemGroup>.Shared.Return(domGroups, clearArray: true);
+            if (volWeightGroups != null) ArrayPool<ItemGroup>.Shared.Return(volWeightGroups, clearArray: true);
+            if (volInputGroups != null) ArrayPool<ItemGroup>.Shared.Return(volInputGroups, clearArray: true);
+        }
+    }
+
     private static int PackMultipleContainersGrouped(
         Span<ItemGroup> groups,
         OrigRun[]? runs,
@@ -1451,12 +1647,18 @@ public static class MultiContainerPacker
         ReadOnlySpan<TemplateInfo> sortedTemplates,
         MultiContainerOptions options,
         int multiBudget,
-        List<PackedContainer> containers)
+        List<PackedContainer> containers,
+        MultiContainerOrderingStrategy orderingStrategy = MultiContainerOrderingStrategy.VolumeThenInputOrder,
+        bool isPreSorted = false)
     {
         int startContainerCount = containers.Count;
         int maxTotalContainers = startContainerCount + multiBudget;
         int groupCount = groups.Length;
-        SortGroupsDescendingByVolume(groups);
+        bool isVolumeDescending = orderingStrategy != MultiContainerOrderingStrategy.DominantResourceDescending;
+        if (!isPreSorted)
+        {
+            SortGroupsForStrategy(groups, sortedTemplates, orderingStrategy);
+        }
 
         int initialLimit = Math.Max(1, options.InitialCandidateLimit);
         int maxAdaptive = Math.Max(initialLimit, options.MaxAdaptiveCandidateLimit);
@@ -1636,7 +1838,7 @@ public static class MultiContainerPacker
                             continue;
                         }
 
-                        int maxByVol = ComputeMaxByVol(groups, activeSpecsArr, candGroupCount, candUnits, in ti);
+                        int maxByVol = ComputeMaxByVol(groups, activeSpecsArr, candGroupCount, candUnits, in ti, isVolumeDescending);
                         if (maxByVol == 0)
                         {
                             continue;
@@ -1720,7 +1922,7 @@ public static class MultiContainerPacker
                         if (upperCount == bestPackedCount && bestPackedCount > 0 && !canDownsizeTrimmed)
                         {
                             // Max possible packed volume with upperCount items (largest upperCount candidates)
-                            decimal topVol = SumLargestVolume(groups, candSpecsBuf, candGroupCount, upperCount);
+                            decimal topVol = SumLargestVolume(groups, candSpecsBuf, candGroupCount, upperCount, isVolumeDescending);
                             decimal upperUtil = ComputeUtilizationPercentCapped(topVol, ti.Volume);
                             if (upperUtil <= bestUtilization + 0.01m)
                             {
@@ -1738,7 +1940,7 @@ public static class MultiContainerPacker
                                 minRequiredVol = rawMin > 0m ? decimal.Floor(rawMin) : 0m;
                                 if (canDownsizeTrimmed)
                                 {
-                                    decimal trimFloor = SumSmallestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount + 1);
+                                    decimal trimFloor = SumSmallestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount + 1, isVolumeDescending);
                                     if (trimFloor < minRequiredVol)
                                     {
                                         minRequiredVol = trimFloor;
@@ -1747,11 +1949,11 @@ public static class MultiContainerPacker
                             }
                             else
                             {
-                                decimal topBestVol = SumLargestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount);
+                                decimal topBestVol = SumLargestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount, isVolumeDescending);
                                 decimal maxUtilAtBestCount = ComputeUtilizationPercentCapped(topBestVol, ti.Volume);
                                 if (maxUtilAtBestCount <= bestUtilization + 0.01m)
                                 {
-                                    minRequiredVol = SumSmallestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount + 1);
+                                    minRequiredVol = SumSmallestVolume(groups, candSpecsBuf, candGroupCount, bestPackedCount + 1, isVolumeDescending);
                                 }
                             }
                         }
@@ -2364,11 +2566,17 @@ public static class MultiContainerPacker
         PackingItemSpec[] specs,
         int specCount,
         int candUnits,
-        in TemplateInfo ti)
+        in TemplateInfo ti,
+        bool isVolumeDescending)
     {
         if (!HasExactDecimalTripleProduct(ti.Template.Length, ti.Template.Width, ti.Template.Height))
         {
             return candUnits;
+        }
+
+        if (!isVolumeDescending)
+        {
+            return ComputeMaxByVolUnsorted(groups, specs, specCount, candUnits, in ti);
         }
 
         decimal templateVol = ti.Volume;
@@ -2400,6 +2608,71 @@ public static class MultiContainerPacker
             }
         }
         return maxByVol;
+    }
+
+    private struct VolumeQtyEntry : IComparable<VolumeQtyEntry>
+    {
+        public decimal Volume;
+        public int Qty;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly int CompareTo(VolumeQtyEntry other) => Volume.CompareTo(other.Volume);
+    }
+
+    private static int ComputeMaxByVolUnsorted(
+        ReadOnlySpan<ItemGroup> groups,
+        PackingItemSpec[] specs,
+        int specCount,
+        int candUnits,
+        in TemplateInfo ti)
+    {
+        VolumeQtyEntry[]? rented = null;
+        try
+        {
+            Span<VolumeQtyEntry> entries = specCount <= 16
+                ? stackalloc VolumeQtyEntry[specCount]
+                : (rented = ArrayPool<VolumeQtyEntry>.Shared.Rent(specCount)).AsSpan(0, specCount);
+
+            for (int i = 0; i < specCount; i++)
+            {
+                var spec = specs[i];
+                ref readonly var grp = ref groups[spec.Id];
+                if (!HasExactDecimalTripleProduct(grp.Dim1, grp.Dim2, grp.Dim3))
+                {
+                    return candUnits;
+                }
+                entries[i] = new VolumeQtyEntry { Volume = grp.Volume, Qty = spec.Quantity };
+            }
+
+            entries.Sort();
+
+            decimal templateVol = ti.Volume;
+            int maxByVol = 0;
+            decimal vAcc = 0m;
+            for (int i = 0; i < specCount; i++)
+            {
+                decimal unitVol = entries[i].Volume;
+                int qty = entries[i].Qty;
+                if (CanAddMulWithin(vAcc, unitVol, qty, templateVol, out decimal nextVol))
+                {
+                    vAcc = nextVol;
+                    maxByVol += qty;
+                }
+                else
+                {
+                    int fit = unitVol > 0m ? SafeCap(templateVol - vAcc, unitVol, qty) : qty;
+                    while (fit > 0 && !CanAddMulWithin(vAcc, unitVol, fit, templateVol, out _)) fit--;
+                    while (fit < qty && CanAddMulWithin(vAcc, unitVol, fit + 1, templateVol, out _)) fit++;
+                    maxByVol += fit;
+                    break;
+                }
+            }
+            return maxByVol;
+        }
+        finally
+        {
+            if (rented != null) ArrayPool<VolumeQtyEntry>.Shared.Return(rented);
+        }
     }
 
     private static bool ComputeWeightBounds(
@@ -2540,8 +2813,13 @@ public static class MultiContainerPacker
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static decimal SumLargestVolume(ReadOnlySpan<ItemGroup> groups, PackingItemSpec[] specs, int specCount, int count)
+    private static decimal SumLargestVolume(ReadOnlySpan<ItemGroup> groups, PackingItemSpec[] specs, int specCount, int count, bool isVolumeDescending)
     {
+        if (!isVolumeDescending)
+        {
+            return SumExtremeVolumeUnsorted(groups, specs, specCount, count, largest: true);
+        }
+
         decimal sum = 0m;
         int rem = count;
         for (int i = 0; i < specCount && rem > 0; i++)
@@ -2555,8 +2833,13 @@ public static class MultiContainerPacker
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static decimal SumSmallestVolume(ReadOnlySpan<ItemGroup> groups, PackingItemSpec[] specs, int specCount, int count)
+    private static decimal SumSmallestVolume(ReadOnlySpan<ItemGroup> groups, PackingItemSpec[] specs, int specCount, int count, bool isVolumeDescending)
     {
+        if (!isVolumeDescending)
+        {
+            return SumExtremeVolumeUnsorted(groups, specs, specCount, count, largest: false);
+        }
+
         decimal sum = 0m;
         int rem = count;
         for (int i = specCount - 1; i >= 0 && rem > 0; i--)
@@ -2567,6 +2850,51 @@ public static class MultiContainerPacker
             rem -= take;
         }
         return sum;
+    }
+
+    private static decimal SumExtremeVolumeUnsorted(ReadOnlySpan<ItemGroup> groups, PackingItemSpec[] specs, int specCount, int count, bool largest)
+    {
+        VolumeQtyEntry[]? rented = null;
+        try
+        {
+            Span<VolumeQtyEntry> entries = specCount <= 16
+                ? stackalloc VolumeQtyEntry[specCount]
+                : (rented = ArrayPool<VolumeQtyEntry>.Shared.Rent(specCount)).AsSpan(0, specCount);
+
+            for (int i = 0; i < specCount; i++)
+            {
+                var spec = specs[i];
+                entries[i] = new VolumeQtyEntry { Volume = groups[spec.Id].Volume, Qty = spec.Quantity };
+            }
+
+            entries.Sort();
+
+            decimal sum = 0m;
+            int rem = count;
+            if (largest)
+            {
+                for (int i = specCount - 1; i >= 0 && rem > 0; i--)
+                {
+                    int take = Math.Min(rem, entries[i].Qty);
+                    sum = SaturatingAddMulDecimal(sum, entries[i].Volume, take);
+                    rem -= take;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < specCount && rem > 0; i++)
+                {
+                    int take = Math.Min(rem, entries[i].Qty);
+                    sum = SaturatingAddMulDecimal(sum, entries[i].Volume, take);
+                    rem -= take;
+                }
+            }
+            return sum;
+        }
+        finally
+        {
+            if (rented != null) ArrayPool<VolumeQtyEntry>.Shared.Return(rented);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2586,6 +2914,40 @@ public static class MultiContainerPacker
         while (take > 1 && !CanAddMulWithin(currentVol, unitVol, take - 1, volLimit, out _)) take--;
         while (take < takeMax && CanAddMulWithin(currentVol, unitVol, take, volLimit, out _)) take++;
         return take;
+    }
+
+    private static bool HasAnyWeightCap(ReadOnlySpan<TemplateInfo> sortedTemplates)
+    {
+        for (int t = 0; t < sortedTemplates.Length; t++)
+        {
+            if (sortedTemplates[t].EffectiveMaxWeight > 0m)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void SortGroupsForStrategy(
+        Span<ItemGroup> groups,
+        ReadOnlySpan<TemplateInfo> sortedTemplates,
+        MultiContainerOrderingStrategy strategy)
+    {
+        switch (strategy)
+        {
+            case MultiContainerOrderingStrategy.VolumeThenInputOrder:
+                SortGroupsDescendingByVolume(groups);
+                break;
+            case MultiContainerOrderingStrategy.VolumeThenWeightDescending:
+                SortGroupsVolumeThenWeightDesc(groups);
+                break;
+            case MultiContainerOrderingStrategy.DominantResourceDescending:
+                SortGroupsDominantResourceDesc(groups, sortedTemplates);
+                break;
+            default:
+                SortGroupsDescendingByVolume(groups);
+                break;
+        }
     }
 
     private static void SortGroupsDescendingByVolume(Span<ItemGroup> groups)
@@ -2613,11 +2975,200 @@ public static class MultiContainerPacker
         }
     }
 
+    private static void SortGroupsVolumeThenWeightDesc(Span<ItemGroup> groups)
+    {
+        int count = groups.Length;
+        if (count <= 1) return;
+
+        if (count <= 32)
+        {
+            for (int i = 1; i < count; i++)
+            {
+                var key = groups[i];
+                int j = i - 1;
+                while (j >= 0 && CompareGroupsVolumeWeightDesc(in groups[j], in key) > 0)
+                {
+                    groups[j + 1] = groups[j];
+                    j--;
+                }
+                groups[j + 1] = key;
+            }
+        }
+        else
+        {
+            groups.Sort(static (a, b) => CompareGroupsVolumeWeightDesc(in a, in b));
+        }
+    }
+
+    private readonly struct DominantRationalEntry
+    {
+        public readonly BigInteger ScoreNum;
+        public readonly BigInteger ScoreDen;
+        public readonly decimal Volume;
+        public readonly decimal Weight;
+        public readonly int FirstOrder;
+        public readonly ItemGroup Group;
+
+        public DominantRationalEntry(
+            BigInteger scoreNum,
+            BigInteger scoreDen,
+            decimal volume,
+            decimal weight,
+            int firstOrder,
+            in ItemGroup group)
+        {
+            ScoreNum = scoreNum;
+            ScoreDen = scoreDen;
+            Volume = volume;
+            Weight = weight;
+            FirstOrder = firstOrder;
+            Group = group;
+        }
+    }
+
+    private static void SortGroupsDominantResourceDesc(
+        Span<ItemGroup> groups,
+        ReadOnlySpan<TemplateInfo> sortedTemplates)
+    {
+        int count = groups.Length;
+        if (count <= 1) return;
+
+        decimal refVol = 0m;
+        decimal refWeight = 0m;
+        for (int t = 0; t < sortedTemplates.Length; t++)
+        {
+            if (sortedTemplates[t].Volume > refVol) refVol = sortedTemplates[t].Volume;
+            if (sortedTemplates[t].EffectiveMaxWeight > refWeight) refWeight = sortedTemplates[t].EffectiveMaxWeight;
+        }
+
+        // Gracefully fall back when no template has a weight cap or valid reference volume.
+        if (refVol <= 0m || refWeight <= 0m)
+        {
+            SortGroupsVolumeThenWeightDesc(groups);
+            return;
+        }
+
+        GetDecimalExactParts(refVol, out BigInteger mRefVol, out int sRefVol);
+        GetDecimalExactParts(refWeight, out BigInteger mRefWeight, out int sRefWeight);
+        BigInteger refVolPow = BigInteger.Pow(10, sRefVol);
+        BigInteger refWeightPow = BigInteger.Pow(10, sRefWeight);
+
+        var entries = ArrayPool<DominantRationalEntry>.Shared.Rent(count);
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var g = ref groups[i];
+                GetDecimalExactParts(g.Volume, out BigInteger mVol, out int sVol);
+                BigInteger volNum = mVol * refVolPow;
+                BigInteger volDen = mRefVol * BigInteger.Pow(10, sVol);
+
+                GetDecimalExactParts(g.Weight, out BigInteger mW, out int sW);
+                BigInteger wNum = mW * refWeightPow;
+                BigInteger wDen = mRefWeight * BigInteger.Pow(10, sW);
+
+                BigInteger scoreNum;
+                BigInteger scoreDen;
+                if (wNum * volDen > volNum * wDen)
+                {
+                    scoreNum = wNum;
+                    scoreDen = wDen;
+                }
+                else
+                {
+                    scoreNum = volNum;
+                    scoreDen = volDen;
+                }
+
+                entries[i] = new DominantRationalEntry(scoreNum, scoreDen, g.Volume, g.Weight, g.FirstOrder, in g);
+            }
+
+            Span<DominantRationalEntry> span = entries.AsSpan(0, count);
+            if (count <= 32)
+            {
+                for (int i = 1; i < count; i++)
+                {
+                    var key = span[i];
+                    int j = i - 1;
+                    while (j >= 0 && CompareDominantEntriesDesc(in span[j], in key) > 0)
+                    {
+                        span[j + 1] = span[j];
+                        j--;
+                    }
+                    span[j + 1] = key;
+                }
+            }
+            else
+            {
+                span.Sort(static (a, b) => CompareDominantEntriesDesc(in a, in b));
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                groups[i] = span[i].Group;
+            }
+        }
+        finally
+        {
+            ArrayPool<DominantRationalEntry>.Shared.Return(entries, clearArray: true);
+        }
+    }
+
+    private static int CompareDominantEntriesDesc(in DominantRationalEntry a, in DominantRationalEntry b)
+    {
+        BigInteger lhs = b.ScoreNum * a.ScoreDen;
+        BigInteger rhs = a.ScoreNum * b.ScoreDen;
+        int cmp = lhs.CompareTo(rhs);
+        if (cmp != 0) return cmp;
+        cmp = b.Volume.CompareTo(a.Volume);
+        if (cmp != 0) return cmp;
+        cmp = b.Weight.CompareTo(a.Weight);
+        return cmp != 0 ? cmp : a.FirstOrder.CompareTo(b.FirstOrder);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int CompareGroupsDesc(in ItemGroup a, in ItemGroup b)
     {
         int cmp = b.Volume.CompareTo(a.Volume);
         return cmp != 0 ? cmp : a.FirstOrder.CompareTo(b.FirstOrder);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareGroupsVolumeWeightDesc(in ItemGroup a, in ItemGroup b)
+    {
+        int cmp = b.Volume.CompareTo(a.Volume);
+        if (cmp != 0) return cmp;
+        cmp = b.Weight.CompareTo(a.Weight);
+        return cmp != 0 ? cmp : a.FirstOrder.CompareTo(b.FirstOrder);
+    }
+
+    private static bool AreGroupOrderingsEqual(ItemGroup[] a, ItemGroup[] b, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (a[i].FirstOrder != b[i].FirstOrder)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static BigInteger ComputeTotalShippingVolumeExact(List<PackedContainer> containers)
+    {
+        const int commonScale = 84; // max scale of decimal * decimal * decimal = 28 * 3
+        BigInteger total = BigInteger.Zero;
+        for (int i = 0; i < containers.Count; i++)
+        {
+            var c = containers[i];
+            GetDecimalExactParts(c.Length, out BigInteger mL, out int sL);
+            GetDecimalExactParts(c.Width, out BigInteger mW, out int sW);
+            GetDecimalExactParts(c.Height, out BigInteger mH, out int sH);
+            BigInteger prod = mL * mW * mH;
+            int shift = commonScale - (sL + sW + sH);
+            total += shift > 0 ? prod * BigInteger.Pow(10, shift) : prod;
+        }
+        return total;
     }
 
     private static void SortWeightEntriesAscending(Span<WeightCountEntry> entries)

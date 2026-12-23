@@ -152,6 +152,41 @@ public readonly record struct WeightedItemSpec
 }
 
 /// <summary>
+/// Item ordering strategy used by <see cref="MultiContainerPacker"/> during multi-container packing.
+/// </summary>
+public enum MultiContainerOrderingStrategy
+{
+    /// <summary>
+    /// Sort item groups by volume descending, preserving input order on equal-volume ties.
+    /// This is the default strategy and is bit-for-bit identical to v1.2.0 behavior.
+    /// </summary>
+    VolumeThenInputOrder = 0,
+
+    /// <summary>
+    /// Sort item groups by volume descending, breaking equal-volume ties by weight descending
+    /// and then input order ascending. Keeps lighter items available as weight fillers on weight-constrained orders.
+    /// </summary>
+    VolumeThenWeightDescending = 1,
+
+    /// <summary>
+    /// Sort item groups by 2D vector bin-packing dominant resource score
+    /// <c>max(volume / refVolume, weight / refWeight)</c> descending, tie-breaking by volume descending,
+    /// weight descending, and input order ascending. Falls back to <see cref="VolumeThenWeightDescending"/>
+    /// when no container template has a weight limit.
+    /// </summary>
+    DominantResourceDescending = 2,
+
+    /// <summary>
+    /// For weight-constrained multi-container orders, evaluate distinct candidate orderings
+    /// (<see cref="VolumeThenInputOrder"/>, <see cref="VolumeThenWeightDescending"/>, and
+    /// <see cref="DominantResourceDescending"/>), skipping duplicate orderings and skipping extra passes
+    /// when unweighted or single-container packing succeeds. Selects the best result by success,
+    /// fewest unpacked items, fewest containers, and lowest total shipping container volume.
+    /// </summary>
+    AutoBest = 3
+}
+
+/// <summary>
 /// Configuration options for <see cref="MultiContainerPacker"/>.
 /// </summary>
 public sealed record MultiContainerOptions
@@ -179,6 +214,9 @@ public sealed record MultiContainerOptions
 
     /// <summary>When weight limits trim items out of a large container, test smaller templates to maximize utilization (default: true).</summary>
     public bool DownsizeWeightTrimmedContainers { get; init; } = true;
+
+    /// <summary>Item ordering strategy used during multi-container packing (default: <see cref="MultiContainerOrderingStrategy.VolumeThenInputOrder"/>).</summary>
+    public MultiContainerOrderingStrategy OrderingStrategy { get; init; } = MultiContainerOrderingStrategy.VolumeThenInputOrder;
 }
 
 /// <summary>
