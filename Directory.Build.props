@@ -8,7 +8,7 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
     <!-- Shared NuGet metadata -->
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Authors>Kristian Tolleshaug Mørch, Gemini 4 Neon</Authors>
     <Copyright>Copyright (c) 2026 Kristian Tolleshaug Mørch</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

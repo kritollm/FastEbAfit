@@ -39,7 +39,7 @@ Open `http://localhost:8080`. It runs **100% offline** out of the box with 4 pre
 ## Key Features
 
 - **0-byte managed allocation hot path:** `FastEbAfitPacker.Pack(...)` and `PackCountOnly(...)` use `stackalloc` + `ArrayPool<T>` integer-indexed `ScrapPad` structures (`0 B` observed heap allocation on warmed scaled-integer Span paths up to 6 decimal places).
-- **Rotation constraints ("This Side Up" & orientation locking):** Per-item `[Flags]` `ItemOrientations` bitmasks (`UprightOnly`, `Fixed`, `All`, `None`, or custom subsets of the 6 orthogonal 3D orientations) across both `FastEbAfitPacker` and `MultiContainerPacker` with `0 B` heap allocation on warmed scaled-integer Span APIs (`≤ 6` decimal places).
+- **Rotation constraints ("This Side Up" & orientation locking):** Per-item `[Flags]` `ItemOrientations` bitmasks (`UprightOnly`, `Fixed`, `All`, `None`, or custom subsets of the 6 orthogonal 3D orientations) and opt-in container orientation (`AllowedOrientations`, default `ItemOrientations.Fixed`) across both `FastEbAfitPacker` and `MultiContainerPacker` with `0 B` heap allocation on warmed scaled-integer Span APIs (`≤ 6` decimal places).
 - **Scaled `Int32` SoA + SIMD & `Int128` arithmetic:** Replaces 128-bit `decimal` math in inner packing loops with a specialized `Int32` Structure-of-Arrays + AVX2/Vector256 engine (for scaled dimensions `≤ 2,000,000`), an exact `long`/`Int128` scaled engine up to 6 decimal places, and a strict zero-overlap `decimal` fallback beyond 6 decimal places.
 - **`O(N · U)` unique-type grouping:** Collapses duplicate dimensions into unique item types with `ulong` bitmask iteration (`BitOperations.TrailingZeroCount`), plus automatic fallback for `> 64` distinct types.
 - **Analytical & branch-and-bound pruning:**
@@ -48,7 +48,7 @@ Open `http://localhost:8080`. It runs **100% offline** out of the box with 4 pre
   - Symmetric container orientation deduplication (cube = 1, square prism = 3) and layer-thickness deduplication.
   - Early exit on 100% packed volume and layer-boundary upper-bound pruning.
 - **Domain-free `MultiContainerPacker`:**
-  - Global and per-template weight limits (`MaxWeightPerContainer`, `ContainerTemplate.MaxWeight`).
+  - Global and per-template weight limits (`MaxWeightPerContainer`, `ContainerTemplate.MaxWeight`) and opt-in `MultiContainerOrderingStrategy` (`VolumeThenInputOrder`, `VolumeThenWeightDescending`, `DominantResourceDescending`, `AutoBest`).
   - Two-pass ceiling-first bulk cloning (`PackCountOnly` sweep + single coordinate materialization).
   - Branch-and-bound template pruning, weight-trimmed container downsizing, and identical-tail container reuse.
 
@@ -114,36 +114,54 @@ var items = new WeightedItemSpec[]
 var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptions
 {
     MaxWeightPerContainer = 30m,
-    MaxContainers = 40
+    MaxContainers = 40,
+    // Optional (v1.3.0): VolumeThenInputOrder (default), VolumeThenWeightDescending,
+    // DominantResourceDescending, or AutoBest for weight-constrained orders
+    OrderingStrategy = MultiContainerOrderingStrategy.AutoBest
 });
 ```
 
-### 4. Rotation Constraints ("This Side Up" & Orientation Locking)
+### 4. Rotation Constraints ("This Side Up" & Opt-In Container Orientation)
 
 FastEbAfit follows the axis convention **`Dim1` = Length (X)**, **`Dim2` = Width (Z)**, and **`Dim3` = Height (Y / up)** — matching `PackingContainerSpec(Length, Width, Height)` and `PackedItemPlacement(PackDimX, PackDimY, PackDimZ)`.
 
 Pass `AllowedOrientations` (defaults to `ItemOrientations.All`) on `PackingItemSpec` or `WeightedItemSpec` using presets (`UprightOnly`, `Fixed`, `All`, `None`) or bitwise combinations of the 6 orthogonal flags (`Dim1X_Dim2Z_Dim3Y`, `Dim2X_Dim1Z_Dim3Y`, `Dim1X_Dim3Z_Dim2Y`, `Dim3X_Dim1Z_Dim2Y`, `Dim2X_Dim3Z_Dim1Y`, `Dim3X_Dim2Z_Dim1Y`). Items with `ItemOrientations.None` have no legal orientation and remain unpacked.
 
+For closed shipping cartons that can be turned upright in transit, you can also opt into container orientation (`AllowedOrientations`, default `ItemOrientations.Fixed`) on `PackingContainerSpec` and `ContainerTemplate`:
+
 ```csharp
 using FastEbAfit;
 
-var container = new PackingContainerSpec(Id: 1, Length: 60m, Width: 40m, Height: 40m);
+// Single container: allow carton rotation so tall UprightOnly items fit upright
+var container = new PackingContainerSpec(
+    Id: 1, Length: 60m, Width: 25m, Height: 20m,
+    AllowedOrientations: ItemOrientations.All);
+
 var items = new[]
 {
-    // "This Side Up": keeps Dim3 (Height) vertical along Y, allowing 0° or 90° horizontal yaw
-    new PackingItemSpec(Id: 101, Dim1: 24m, Dim2: 18m, Dim3: 12m, Quantity: 6,
+    // "This Side Up": keeps Dim3 (Height = 50m) vertical along Y, allowing 0° or 90° horizontal yaw
+    new PackingItemSpec(Id: 101, Dim1: 20m, Dim2: 15m, Dim3: 50m, Quantity: 1,
         AllowedOrientations: ItemOrientations.UprightOnly),
 
     // Locked orientation: Dim1 -> X, Dim2 -> Z, Dim3 -> Y (no rotation)
-    new PackingItemSpec(Id: 102, Dim1: 30m, Dim2: 15m, Dim3: 25m, Quantity: 2,
+    new PackingItemSpec(Id: 102, Dim1: 18m, Dim2: 12m, Dim3: 10m, Quantity: 2,
         AllowedOrientations: ItemOrientations.Fixed),
 
     // Custom [Flags] mask: allow only orientations with Dim2 vertical (along Y)
-    new PackingItemSpec(Id: 103, Dim1: 18m, Dim2: 10m, Dim3: 14m, Quantity: 4,
+    new PackingItemSpec(Id: 103, Dim1: 18m, Dim2: 10m, Dim3: 14m, Quantity: 2,
         AllowedOrientations: ItemOrientations.Dim1X_Dim3Z_Dim2Y | ItemOrientations.Dim3X_Dim1Z_Dim2Y)
 };
 
 PackResult result = FastEbAfitPacker.Pack(in container, items);
+// result.ContainerOrientation holds the chosen orientation flag;
+// result.EffectiveContainerLength / Width / Height match the Placements frame.
+
+// Multi-container: keep pallets Fixed, allow closed cartons to rotate
+var templates = new ContainerTemplate[]
+{
+    new(1, "Pallet", 120m, 80m, 100m, MaxWeight: 500m, AllowedOrientations: ItemOrientations.Fixed),
+    new(2, "Carton",  60m, 25m,  20m, MaxWeight:  25m, AllowedOrientations: ItemOrientations.All)
+};
 ```
 
 ### 5. Drop-In `CromulentBisgetti.ContainerPacking` Adapter (`FastEbAfit.CromulentBisgetti`)
@@ -170,10 +188,12 @@ Use FastEbAfit (namespace FastEbAfit) for 3D bin packing:
 - Axis convention: X = Length (Dim1), Z = Width (Dim2), Y = Height / up (Dim3).
   PackingContainerSpec(Id, Length, Width, Height) -> PackDimX=X, PackDimY=Y (Height), PackDimZ=Z (Width).
 - Rotation constraints: pass AllowedOrientations on PackingItemSpec / WeightedItemSpec
-  (ItemOrientations.All [default], UprightOnly ["This Side Up", Dim3 along Y], Fixed, None, or custom [Flags] bitmasks).
+  (default ItemOrientations.All; UprightOnly ["This Side Up", Dim3 along Y], Fixed, None, or custom [Flags] bitmasks),
+  and optionally AllowedOrientations on PackingContainerSpec / ContainerTemplate (default ItemOrientations.Fixed).
 - API choice: FastEbAfitPacker.PackCountOnly / Pack(Span<T>) for 0 B hot paths;
   FastEbAfitPacker.Pack(IReadOnlyList<T>) for simple single-container runs;
-  MultiContainerPacker.Pack for multi-box selection, weight caps, and oversize handling;
+  MultiContainerPacker.Pack for multi-box selection, weight caps, OrderingStrategy (VolumeThenInputOrder [default],
+  VolumeThenWeightDescending, DominantResourceDescending, AutoBest), and oversize handling;
   FastEbAfitAlgorithm / FastEbAfitAdapter.Run for CromulentBisgetti drop-in compatibility.
 ```
 
