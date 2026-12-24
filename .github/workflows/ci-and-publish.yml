@@ -18,6 +18,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify release docs & changelog
+        run: python3 .agents/skills/release-docs-checklist/scripts/check_release_docs.py
+
       - name: Setup .NET 8, 9, 10 SDKs
         uses: actions/setup-dotnet@v4
         with:

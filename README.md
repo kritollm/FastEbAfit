@@ -121,6 +121,15 @@ var result = MultiContainerPacker.Pack(items, templates, new MultiContainerOptio
 });
 ```
 
+| `MultiContainerOrderingStrategy` | Behavior |
+|---|---|
+| `VolumeThenInputOrder` *(default)* | Volume descending, preserving input order on ties (bit-for-bit identical to `v1.2.0`). |
+| `VolumeThenWeightDescending` | Volume descending, then **weight descending**, keeping lighter SKUs available as weight fillers. |
+| `DominantResourceDescending` | 2D vector score `max(vol / refVol, weight / refWeight)` descending (exact `10⁸⁴` `BigInteger` math; unweighted falls back to `VolumeThenWeightDescending`). |
+| `AutoBest` | Evaluates distinct candidate orderings on weight-constrained multi-container orders and picks the fewest containers / lowest total shipping volume. |
+
+_Note:_ `OrderingStrategy` controls **cross-container item selection priority** (so heavy/dense SKUs are paired with light fillers instead of being stranded at the end) — it does not enforce physical bottom-vs-top stacking inside a single box.
+
 ### 4. Rotation Constraints ("This Side Up" & Opt-In Container Orientation)
 
 FastEbAfit follows the axis convention **`Dim1` = Length (X)**, **`Dim2` = Width (Z)**, and **`Dim3` = Height (Y / up)** — matching `PackingContainerSpec(Length, Width, Height)` and `PackedItemPlacement(PackDimX, PackDimY, PackDimZ)`.
@@ -163,6 +172,11 @@ var templates = new ContainerTemplate[]
     new(2, "Carton",  60m, 25m,  20m, MaxWeight:  25m, AllowedOrientations: ItemOrientations.All)
 };
 ```
+
+Effective orientation helpers added in `v1.3.0`:
+- `PackingContainerSpec.GetEffectiveDimensions(orientation, out effectiveLength, out effectiveWidth, out effectiveHeight)` maps canonical dims for a chosen single orientation flag.
+- `FastPackSummary.ContainerOrientation` (zero extra struct bytes) and `PackResult.ContainerOrientation` / `EffectiveContainerLength` / `EffectiveContainerWidth` / `EffectiveContainerHeight` expose the chosen orientation frame.
+- `PackedContainer.ContainerOrientation` reports the chosen orientation; `PackedContainer.Length/Width/Height` hold effective dimensions matching `Placements`, while `PackedContainer.Template` keeps canonical catalog dimensions.
 
 ### 5. Drop-In `CromulentBisgetti.ContainerPacking` Adapter (`FastEbAfit.CromulentBisgetti`)
 
@@ -293,6 +307,12 @@ See [`tools/FastEbAfit.DiffHarness/README.md`](tools/FastEbAfit.DiffHarness/READ
 - **v1.2.0:**
   - Performance architecture & `/swarm /boost` optimization (`Int32` SoA/SIMD engine, `OrientationMath` LUT, grouped `MultiContainerPacker`) — **Gemini 4 Neon (XHigh)** & **Gemini 4 Helium**, directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
   - Independent read-only correctness, numerical & benchmark audits (`xhigh`) — **GPT-6.3-Astra** & **Claude Fable 5.2**
+- **v1.3.0:**
+  - Architecture, Swarm Conductor & release fixes (`ExactPackVolume`, `.NET 8.0` Tier-0 span lookup) — **Gemini 4 Neon (XHigh)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
+  - Parallel `/swarm` implementation (`MultiContainerOrderingStrategy`, opt-in container orientation), adversarial stress testing & docs — **Gemini 4 Helium (Medium)**
+  - Deep verification, ABI/performance & regression audits — **Gemini 4 Helium (XHigh)**
+  - Independent 4-model adversarial red-team & final `VERDICT: SHIP` release gate (`xhigh`) — **GPT-6.3-Astra** (Codex CLI), **Claude Fable 5.2**, **Claude Opus 5.5**, and **Claude Sonnet 5.5** (Claude CLI)
+  - Synthetic FEFCO/EU benchmark corpus, SVG speedup chart & interactive 3D WebGL demo — **Gemini 4 Neon (Medium)** & **Gemini 4 Helium (Medium / High)**
 
 ---
 
