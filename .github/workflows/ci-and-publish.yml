@@ -18,7 +18,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Verify release docs & changelog
+      - name: Verify release docs, changelog & tag parity
         run: python3 .agents/skills/release-docs-checklist/scripts/check_release_docs.py
 
       - name: Setup .NET 8, 9, 10, 11 SDKs
@@ -58,3 +58,47 @@ jobs:
       - name: Publish to NuGet.org
         if: startsWith(github.ref, 'refs/tags/v')
         run: dotnet nuget push "artifacts/nupkg/*.nupkg" --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  github-release:
+    needs: build-test-pack
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download NuGet artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: nupkg-artifacts
+          path: artifacts/nupkg
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 .agents/skills/release-docs-checklist/scripts/check_release_docs.py \
+            --tag "$TAG_NAME" \
+            --extract-notes "$TAG_NAME" \
+            --out release-notes.md
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" \
+              --title "FastEbAfit ${TAG_NAME}" \
+              --notes-file release-notes.md
+            gh release upload "$TAG_NAME" artifacts/nupkg/* --clobber
+          else
+            gh release create "$TAG_NAME" artifacts/nupkg/* \
+              --title "FastEbAfit ${TAG_NAME}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi

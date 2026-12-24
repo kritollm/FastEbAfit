@@ -15,5 +15,5 @@ These rules apply to all coding agents working in this repository (Antigravity, 
 
 Before finishing any release, version bump, feature branch merge, or late release-gate fix:
 - Read and follow [`.agents/skills/release-docs-checklist/SKILL.md`](.agents/skills/release-docs-checklist/SKILL.md).
-- Run `python .agents/skills/release-docs-checklist/scripts/check_release_docs.py` (also enforced in `.github/workflows/ci-and-publish.yml`).
-- Never tag a release until `CHANGELOG.md`, `README.md` (including `### AI Models & Thinking Levels Used`), `llms.txt`, and `ROADMAP.md` match the final code and commits.
+- Run `python .agents/skills/release-docs-checklist/scripts/check_release_docs.py --tag vX.Y.Z` (also enforced in `.github/workflows/ci-and-publish.yml`).
+- Never tag a release until `CHANGELOG.md` (topmost section = release notes), `README.md` (absolute HTTPS links/images + `### AI Models & Thinking Levels Used`), `llms.txt`, and `ROADMAP.md` match the final code and commits; after pushing `v*`, confirm both NuGet.org and GitHub Releases (`github-release` job) show `vX.Y.Z` as `Latest`.
