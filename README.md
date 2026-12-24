@@ -259,6 +259,23 @@ _Both engines receive steady-state Tier-1 JIT warm-up, input cloning is excluded
 _\*Since `v1.2.0`, every emitted bulk container owns an independent `PackedItemPlacement[]` copy (no shared mutable array references across sibling containers), trading ~115 KB of output-array allocation on 14-box bulk orders for strict non-aliasing safety._
 <!-- BENCHMARK_TABLE_END -->
 
+### .NET 8 vs. .NET 10 vs. .NET 11 Runtime Comparison (Single-Container, `0 B` Alloc)
+
+_Median of 3 interleaved `--quick` Release x64 runs (`net8.0` / `net10.0` / `net11.0`, SDKs `8.0.100`, `10.0.405`, `11.0.101`) on Intel Core i5-1155G7 @ 2.50 GHz (Windows 11). Identical packed counts, volumes, and **`0 B` managed heap allocation** across all three runtimes:_
+
+| Scenario (`FastEbAfitPacker.Pack`) | `.NET 8.0` | `.NET 10.0` | `.NET 11.0` | `.NET 11` vs `.NET 10` | `.NET 11` vs `.NET 8` |
+|---|---:|---:|---:|---:|---:|
+| Small order (`5 SKUs`, 8 items) | 0.0165 ms | 0.0067 ms | **0.0041 ms** | **1.63×** | **4.02×** |
+| Unique 20 (`20 SKUs × 1`) | **0.0231 ms** | 0.0236 ms | 0.0272 ms | 0.87× | 0.85× |
+| Unique 50 (`50 SKUs × 1`) | 17.8373 ms | 13.5766 ms | **11.5744 ms** | **1.17×** | **1.54×** |
+| Medium order (`8 SKUs`, 25 items) | 0.0219 ms | 0.0173 ms | **0.0166 ms** | **1.04×** | **1.32×** |
+| Uniform 15 (`24×18×12`) | 0.0089 ms | **0.0079 ms** | 0.0093 ms | 0.85× | 0.96× |
+| Mixed 160 (`8 SKUs`, 160 items) | 0.0454 ms | 0.0377 ms | **0.0364 ms** | **1.04×** | **1.25×** |
+| Pallet Mixed 400 (`10 SKUs × 40`) | 0.3384 ms | 0.2661 ms | **0.2054 ms** | **1.30×** | **1.65×** |
+| Bulk 1000 (`15×10×8`) | **0.0051 ms** | 0.0064 ms | 0.0064 ms | 1.00× | 0.80× |
+
+_Note:_ On `MultiContainerPacker` (same 3-run mobile CPU `--quick` sweep), allocations are identical across runtimes (`26.1 KB`–`150.8 KB`) and `.NET 10` led on median latency with noticeable run-to-run jitter (0.198–0.94 ms range on `Mixed 170`). On single-container workloads, **`.NET 11` delivers the fastest median timings on 5 of 8 scenarios**, including **1.30×–1.63× faster than `.NET 10`** and **1.54×–4.02× faster than `.NET 8`** on `Small`, `Unique 50`, and `Pallet Mixed 400`.
+
 ---
 
 ## Verify on Your Own Orders

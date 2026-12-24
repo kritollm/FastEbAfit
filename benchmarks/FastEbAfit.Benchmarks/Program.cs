@@ -313,10 +313,10 @@ internal static class QuickRunner
         MeasureSingle("Unique 20 (20 distinct SKUs x 1)", box, boxSpec, unique20, unique20Specs, buffer, refIters: 15, fastIters: 100);
         MeasureSingle("Unique 50 (50 distinct SKUs x 1)", box, boxSpec, unique50, unique50Specs, buffer, refIters: 7, fastIters: 50);
         MeasureSingle("Medium order (8 SKUs, 25 items)", box, boxSpec, mediumOrder, mediumOrderSpecs, buffer, refIters: 15, fastIters: 100);
-        MeasureSingle("Uniform 15 (27x20x12)", box, boxSpec, uniform15, uniform15Specs, buffer, refIters: 25, fastIters: 200);
+        MeasureSingle("Uniform 15 (24x18x12)", box, boxSpec, uniform15, uniform15Specs, buffer, refIters: 25, fastIters: 200);
         MeasureSingle("Mixed 160 (8 item types)", box, boxSpec, mixed160, mixed160Specs, buffer, refIters: 3, fastIters: 50);
         MeasureSingle("Pallet Mixed 400 (10 SKUs x 40)", palletBox, palletBoxSpec, pallet400, pallet400Specs, buffer, refIters: 2, fastIters: 30);
-        MeasureSingle("Bulk 1000 (19x8x12)", box, boxSpec, bulk1000, bulk1000Specs, buffer, refIters: 2, fastIters: 100);
+        MeasureSingle("Bulk 1000 (15x10x8)", box, boxSpec, bulk1000, bulk1000Specs, buffer, refIters: 2, fastIters: 100);
 
         Console.WriteLine();
         Console.WriteLine("Single-Container Constrained Rotations (`FastEbAfitPacker`, 0-alloc):");
