@@ -5,7 +5,7 @@
 [![Live 3D Demo](https://img.shields.io/badge/Live_3D_Demo-GitHub_Pages-0ea5e9)](https://kritollm.github.io/FastEbAfit/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/kritollm/FastEbAfit/blob/main/LICENSE)
 
-High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, and .NET 10** (NativeAOT & trim compatible).
+High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, .NET 10, and .NET 11** (NativeAOT & trim compatible).
 
 **17×–48× faster** on small, uniform, and all-unique orders, **~6,000×–38,000× faster** on large multi-SKU shipments, and **~184,000× faster** on homogeneous bulk loads (via `FastEbAfitPacker.Pack` vs. classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`), with **0 bytes** of managed heap allocation on warmed scaled-integer Span hot paths (`≤ 6` decimal places) and equal-or-better packed volume.
 

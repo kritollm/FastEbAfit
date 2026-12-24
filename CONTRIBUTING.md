@@ -4,7 +4,7 @@ Thank you for your interest in contributing to **FastEbAfit**!
 
 ## Prerequisites
 
-- [.NET 8, .NET 9, and .NET 10 SDKs](https://dotnet.microsoft.com/download) (matching the multi-targeted TFMs in `FastEbAfit.csproj` and `FastEbAfit.CromulentBisgetti.csproj`).
+- [.NET 8, .NET 9, .NET 10, and .NET 11 SDKs](https://dotnet.microsoft.com/download) (matching the multi-targeted TFMs in `FastEbAfit.csproj` and `FastEbAfit.CromulentBisgetti.csproj`).
 
 ## Building, Testing, and Benchmarking
 
