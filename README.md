@@ -3,13 +3,13 @@
 [![CI and NuGet Publish](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml/badge.svg)](https://github.com/kritollm/FastEbAfit/actions/workflows/ci-and-publish.yml)
 [![NuGet](https://img.shields.io/nuget/v/FastEbAfit.svg)](https://www.nuget.org/packages/FastEbAfit)
 [![Live 3D Demo](https://img.shields.io/badge/Live_3D_Demo-GitHub_Pages-0ea5e9)](https://kritollm.github.io/FastEbAfit/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/kritollm/FastEbAfit/blob/main/LICENSE)
 
 High-performance, zero-allocation **3D EB-AFIT** container and multi-container bin packing library for **.NET 8, .NET 9, and .NET 10** (NativeAOT & trim compatible).
 
 **17×–48× faster** on small, uniform, and all-unique orders, **~6,000×–38,000× faster** on large multi-SKU shipments, and **~184,000× faster** on homogeneous bulk loads (via `FastEbAfitPacker.Pack` vs. classic `decimal`-based `CromulentBisgetti.ContainerPacking.EB_AFIT`), with **0 bytes** of managed heap allocation on warmed scaled-integer Span hot paths (`≤ 6` decimal places) and equal-or-better packed volume.
 
-![FastEbAfit Benchmarks](docs/assets/benchmarks.svg)
+![FastEbAfit Benchmarks](https://raw.githubusercontent.com/kritollm/FastEbAfit/main/docs/assets/benchmarks.svg)
 
 ---
 
@@ -25,6 +25,8 @@ High-performance, zero-allocation **3D EB-AFIT** container and multi-container b
 ## Interactive 3D WebGL Visualizer
 
 **[Open the Live 3D Demo →](https://kritollm.github.io/FastEbAfit/)** (hosted via GitHub Pages)
+
+[![FastEbAfit Interactive 3D WebGL Visualizer](https://raw.githubusercontent.com/kritollm/FastEbAfit/main/docs/assets/demo-preview.png)](https://kritollm.github.io/FastEbAfit/)
 
 Inspect packed boxes, fragile top-only layers, exploded views, step-by-step placement animations, and shipping savings directly in the browser — **zero build step**. Or run it locally:
 
@@ -193,9 +195,9 @@ AlgorithmPackingResult result = algorithm.Run(container, items); // Does not mut
 
 ## Using with AI Coding Agents (`llms.txt`)
 
-FastEbAfit ships a compact, token-efficient [`llms.txt`](llms.txt) guide at the repository root (and bundled at the root of both NuGet packages) for AI coding assistants and documentation tools such as Context7.
+FastEbAfit ships a compact, token-efficient [`llms.txt`](https://github.com/kritollm/FastEbAfit/blob/main/llms.txt) guide at the repository root (and bundled at the root of both NuGet packages) for AI coding assistants and documentation tools such as Context7.
 
-To get accurate code generation right away, point your assistant to [`llms.txt`](llms.txt) or paste this quick context snippet:
+To get accurate code generation right away, point your assistant to [`llms.txt`](https://github.com/kritollm/FastEbAfit/blob/main/llms.txt) or paste this quick context snippet:
 
 ```text
 Use FastEbAfit (namespace FastEbAfit) for 3D bin packing:
@@ -280,7 +282,7 @@ dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- \
 dotnet run --project tools/FastEbAfit.DiffHarness -c Release -- --fuzz 100 --seed 20261219
 ```
 
-See [`tools/FastEbAfit.DiffHarness/README.md`](tools/FastEbAfit.DiffHarness/README.md) for JSON/CSV schemas, CLI options, exit codes, and bundled samples.
+See [`tools/FastEbAfit.DiffHarness/README.md`](https://github.com/kritollm/FastEbAfit/blob/main/tools/FastEbAfit.DiffHarness/README.md) for JSON/CSV schemas, CLI options, exit codes, and bundled samples.
 
 ---
 
@@ -313,9 +315,11 @@ See [`tools/FastEbAfit.DiffHarness/README.md`](tools/FastEbAfit.DiffHarness/READ
   - Deep verification, ABI/performance & regression audits — **Gemini 4 Helium (XHigh)**
   - Independent 4-model adversarial red-team & final `VERDICT: SHIP` release gate (`xhigh`) — **GPT-6.3-Astra** (Codex CLI), **Claude Fable 5.2**, **Claude Opus 5.5**, and **Claude Sonnet 5.5** (Claude CLI)
   - Synthetic FEFCO/EU benchmark corpus, SVG speedup chart & interactive 3D WebGL demo — **Gemini 4 Neon (Medium)** & **Gemini 4 Helium (Medium / High)**
+- **v1.3.1:**
+  - NuGet packaging (`<PackageIcon>`, absolute README images & 3D demo preview), changelog cleanup & CI release-docs guardrail (`AGENTS.md`, `release-docs-checklist`) — **Gemini 4 Neon (High)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
 
 ---
 
 ## License
 
-[MIT](LICENSE) © 2026 Kristian Tolleshaug Mørch
+[MIT](https://github.com/kritollm/FastEbAfit/blob/main/LICENSE) © 2026 Kristian Tolleshaug Mørch

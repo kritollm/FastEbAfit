@@ -94,6 +94,24 @@ def main() -> int:
         if enum_name not in llms:
             errors.append(f"Public enum '{enum_name}' is not mentioned in llms.txt.")
 
+    # Check NuGet.org README image compatibility: all images must use absolute HTTPS URLs.
+    for m in re.finditer(r"!\[[^\]]*\]\(([^)]+)\)", readme):
+        img_url = m.group(1).strip()
+        if not img_url.startswith("https://"):
+            errors.append(f"README.md image URL must be absolute https:// for NuGet.org: '{img_url}'.")
+
+    # Check shipped NuGet packages declare <PackageIcon>icon.png</PackageIcon> and icon exists.
+    icon_path = ROOT / "docs" / "assets" / "icon.png"
+    if not icon_path.is_file():
+        errors.append("docs/assets/icon.png is missing.")
+    for csproj_rel in (
+        "src/FastEbAfit/FastEbAfit.csproj",
+        "src/FastEbAfit.CromulentBisgetti/FastEbAfit.CromulentBisgetti.csproj",
+    ):
+        csproj_text = read_text(csproj_rel)
+        if "<PackageIcon>icon.png</PackageIcon>" not in csproj_text:
+            errors.append(f"{csproj_rel} is missing '<PackageIcon>icon.png</PackageIcon>'.")
+
     if errors:
         print(f"FAIL: release-docs check failed for v{version}:")
         for err in errors:

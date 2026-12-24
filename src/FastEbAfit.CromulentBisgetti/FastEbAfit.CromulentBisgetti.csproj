@@ -6,11 +6,13 @@
     <PackageId>FastEbAfit.CromulentBisgetti</PackageId>
     <Description>Unofficial drop-in compatibility adapter allowing FastEbAfit to be used as an IPackingAlgorithm with CromulentBisgetti.ContainerPacking. Not affiliated with or endorsed by CromulentBisgetti or David Chapman.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\llms.txt" Pack="true" PackagePath="\" />
+    <None Include="..\..\docs\assets\icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>

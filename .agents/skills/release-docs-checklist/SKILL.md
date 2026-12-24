@@ -21,6 +21,7 @@ Use this skill before committing or tagging any feature release or post-review r
 2. **Document every new public API in `README.md` and `llms.txt`:**
    - Every new `public enum` / `public record` / `public struct` option or overload in `src/FastEbAfit/` must be documented in both `README.md` and `llms.txt` with accurate signatures and defaults.
    - Clearly distinguish cross-container ordering options from intra-container physical stacking rules.
+   - Keep all `README.md` image URLs as absolute `https://` URLs (e.g., `https://raw.githubusercontent.com/kritollm/FastEbAfit/main/...`) and keep `<PackageIcon>icon.png</PackageIcon>` in both shipped `.csproj` files so NuGet.org renders everything cleanly.
 
 3. **Record release contributors and AI verifiers in `README.md`:**
    - Add a `- **vX.Y.Z:**` entry under `### AI Models & Thinking Levels Used` listing:

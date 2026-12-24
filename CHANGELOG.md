@@ -5,6 +5,16 @@ All notable changes to **FastEbAfit** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-24
+
+### Added
+- **NuGet package icon (`<PackageIcon>icon.png</PackageIcon>`):** Added a custom 128×128 isometric 3D packed-cube icon (`docs/assets/icon.png`) bundled inside both `FastEbAfit` and `FastEbAfit.CromulentBisgetti` NuGet packages.
+- **3D WebGL demo preview image in `README.md`:** Embedded a clickable `demo-preview.png` screenshot of the interactive 3D visualizer linking directly to `https://kritollm.github.io/FastEbAfit/`.
+- **Release documentation & NuGet guardrail:** Added `AGENTS.md`, `.agents/skills/release-docs-checklist/` (with automated `check_release_docs.py` validation for changelog integrity, AI credits, public enum docs, HTTPS-only README images, and `<PackageIcon>`), and enforced it in `.github/workflows/ci-and-publish.yml`.
+
+### Fixed
+- **NuGet.org README images & links:** Replaced relative image and repository paths (`docs/assets/benchmarks.svg`, `LICENSE`, `llms.txt`, `tools/FastEbAfit.DiffHarness/README.md`) with absolute `raw.githubusercontent.com` / `github.com` HTTPS URLs so images and links render properly on NuGet.org as well as GitHub.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
