@@ -317,6 +317,8 @@ See [`tools/FastEbAfit.DiffHarness/README.md`](https://github.com/kritollm/FastE
   - Synthetic FEFCO/EU benchmark corpus, SVG speedup chart & interactive 3D WebGL demo — **Gemini 4 Neon (Medium)** & **Gemini 4 Helium (Medium / High)**
 - **v1.3.1:**
   - NuGet packaging (`<PackageIcon>`, absolute README images & 3D demo preview), changelog cleanup & CI release-docs guardrail (`AGENTS.md`, `release-docs-checklist`) — **Gemini 4 Neon (High)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
+- **v1.3.2:**
+  - `.NET 11` (`net11.0`) multi-targeting, CI verification & NuGet release — **Gemini 4 Neon (High)** (Antigravity / Google DeepMind), directed by Kristian Tolleshaug Mørch ([@kritollm](https://github.com/kritollm))
 
 ---
 
