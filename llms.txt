@@ -69,6 +69,8 @@ Set via `MultiContainerOptions.OrderingStrategy`:
 | `DominantResourceDescending` | `2` | `max(vol / refVol, weight / refWeight)` DESC (exact `10⁸⁴` `BigInteger` rational math; unweighted falls back to `VolumeThenWeightDescending`) |
 | `AutoBest` | `3` | Evaluates distinct candidate orderings on weight-constrained multi-container orders; selects best by success, fewest unpacked items, fewest containers, lowest total shipping volume |
 
+**Note:** `OrderingStrategy` controls **cross-container item selection priority** (so heavy/dense SKUs are paired with lighter weight fillers instead of being stranded at the end) — it does **not** enforce physical bottom-vs-top stacking inside a single box.
+
 ### Effective Container Orientation Output (`v1.3.0`)
 
 - `FastPackSummary.ContainerOrientation` (96 B struct, zero extra bytes vs. `v1.2.0`): chosen single orientation flag (`ItemOrientations.Fixed` when unchanged).
